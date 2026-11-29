@@ -32,6 +32,7 @@ import com.example.etfbuyalert.data.repository.Settings
 import com.example.etfbuyalert.domain.HealthCheck
 import com.example.etfbuyalert.domain.NotifyGroup
 import com.example.etfbuyalert.ui.kit.ScreenHeader
+import com.example.etfbuyalert.ui.kit.SwipeToConfirm
 import com.example.etfbuyalert.ui.theme.ThemePrefs
 
 // 設定画面（2026-10-25 APP_RULES.md A5：タブから外し、主画面の見出し右の歯車から開く）
@@ -220,12 +221,16 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("全消去しますか？") },
-            text = { Text("監視中ETFのキャッシュと通知履歴を消去します。次回の同期でNotionから再取得されます。") },
-            confirmButton = {
-                TextButton(onClick = { onClearData(); showClearDialog = false }) {
-                    Text("消去", color = MaterialTheme.colorScheme.error)
+            text = {
+                Column {
+                    Text("監視中ETFのキャッシュと通知履歴を消去します。次回の同期でNotionから再取得されます。")
+                    Spacer(Modifier.height(12.dp))
+                    // 通知履歴は取り消せないので、押し間違いで消えないよう「右端まで滑らせたときだけ」実行する
+                    SwipeToConfirm(text = "滑らせて全消去", onConfirm = { onClearData(); showClearDialog = false })
                 }
             },
+            // 消去ボタンは置かない（実行は上のスワイプ確定だけ）
+            confirmButton = {},
             dismissButton = { TextButton(onClick = { showClearDialog = false }) { Text("キャンセル") } }
         )
     }

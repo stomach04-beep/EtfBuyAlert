@@ -100,6 +100,39 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 
 /**
  * 表示の決まり（全アプリ共通の UI 部品）— 2026-10-23 導入。原本は _shared\UiKit.kt.template。
@@ -126,6 +159,8 @@ import kotlinx.coroutines.launch
  *     例外：見出し（とすぐ下のタブの列）と中身の境目には1本の線を引く（HeaderDivider・2026-10-24 ユーザー指示）
  *     例外2：Panel には細い枠線（1dp・補足色45%）を引く（2026-10-28。面の明るさの差だけでは境目が見えなかった）
  *     数字と英字だけ Inter（NumFont）。投資の一覧には1色の小さな推移グラフ（Sparkline）
+ *  6. 小さな動きは名前で選ぶ（2026-11-29）：シェイク・スケルトン・送信アニメなどは7章の部品、
+ *     標準部品で足りる動きと頼み方の例は UI_REFERENCE.md 39章の対応表
  */
 
 // ═══════════════════════════════════════════════════════════════
@@ -748,11 +783,15 @@ fun HeaderAppIcon(icon: Painter) {
     )
 }
 
+/** 横タブを等分に並べる枚数の上限。これを超えたら横に送れる列にする（5枚の等分では名前が欠けるため） */
+const val SCREEN_TABS_EVEN_MAX = 4
+
 /**
  * 見出しのすぐ下の横タブの列（2026-10-25 APP_RULES.md A2）。地は背景と同じ色、下に境目の線。
  * 見出しは ScreenHeader(divider = false) にして、線はこの列の下の1本だけにする。
  * タブ名は全角4文字まで・2〜5枚（決まり A3）。横スワイプは呼ぶ側の HorizontalPager で受ける。
- * 既存アプリで6枚以上残る場合だけ、文字を潰さないよう横に送れる列にする（新しいアプリでは作らない）
+ * 4枚までは等分に並べる。5枚以上は横に送れる列にする（2026-11-12 利用者承認：5枚を等分にすると
+ * 文字1.15倍の端末で3文字の名前が「増…」と欠けた。投資コンパス v1.3 の実機で確認してから原本へ取り込んだ）
  */
 @Composable
 fun ScreenTabs(
@@ -793,7 +832,7 @@ fun ScreenTabs(
             }
             HeaderDivider()
         }
-    } else if (titles.size <= 5) {
+    } else if (titles.size <= SCREEN_TABS_EVEN_MAX) {
         TabRow(
             selectedTabIndex = selected,
             containerColor = container,
@@ -1446,6 +1485,278 @@ fun AppSnackbarHost(host: SnackbarHostState) {
         ) {
             // 文は1行（APP_RULES H6）。入りきらない分は…で切る（ボタンは右に残る）
             Text(data.visuals.message, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 7. 小さな動き（ボタンプレス・いいね／バッジ・スケルトン・ローディング完了・送信・スワイプ確定・シェイク）
+//    2026-11-29 RainAlert の UiKitTrial で試作し、見本帳 MotionPreviewActivity を経て利用者が承認して原本へ移した。
+//    X の投稿「アプリの小さな動き16選」のうち、Material 3 の標準部品に無い7つ。16種類の対応表は UI_REFERENCE.md の 39章。
+//    - 動きは 0.1〜0.4 秒。端末の「アニメーションを無効」では Compose が時間を0にするので、動かずに終わる
+//    - 振動は Android 標準の触覚（HapticFeedbackConstants）だけ使う。新しい権限は要らない
+// ═══════════════════════════════════════════════════════════════
+
+// ────────────────────────────────────────────────────────────────────
+// 12 シェイク：入力ミス・番号違いを左右の揺れ＋短い振動で知らせる（AppGuard v1.10 で利用者が確認済み）
+//   使い方: val shake = rememberShake()
+//           Text(..., modifier = Modifier.shake(shake))
+//           scope.launch { shake.play(view) }   // 違ったとき
+// ────────────────────────────────────────────────────────────────────
+
+/** 揺れの量（dp）を持つ入れ物。[play] で1回揺らす */
+class ShakeState internal constructor(internal val x: Animatable<Float, AnimationVector1D>) {
+    /** 約0.4秒・左右に3往復で小さくなる揺れ。[view] を渡すと「拒否」の短い振動も出す */
+    suspend fun play(view: android.view.View? = null) {
+        view?.performHapticFeedback(HapticFeedbackConstants.REJECT)
+        x.snapTo(0f)
+        x.animateTo(
+            targetValue = 0f,
+            animationSpec = keyframes {
+                durationMillis = 400
+                -14f at 50
+                14f at 110
+                -10f at 170
+                10f at 230
+                -5f at 300
+                5f at 350
+            },
+        )
+    }
+}
+
+@Composable
+fun rememberShake(): ShakeState = remember { ShakeState(Animatable(0f)) }
+
+/** 揺れを横のずれとして描く（並びは崩れない） */
+fun Modifier.shake(state: ShakeState): Modifier = graphicsLayer { translationX = state.x.value.dp.toPx() }
+
+// ────────────────────────────────────────────────────────────────────
+// 01 ボタンプレス：押している間だけ少し縮む（指の下で「押せた」と分かる）
+//   使い方: val src = remember { MutableInteractionSource() }
+//           Button(onClick = ..., interactionSource = src, modifier = Modifier.pressScale(src))
+// ────────────────────────────────────────────────────────────────────
+
+/** 押している間 [pressed] 倍（既定 0.96）に縮み、離すとばねで戻る */
+fun Modifier.pressScale(source: MutableInteractionSource, pressed: Float = 0.96f): Modifier = composed {
+    val isPressed by source.collectIsPressedAsState()
+    val s by animateFloatAsState(
+        targetValue = if (isPressed) pressed else 1f,
+        animationSpec = spring(stiffness = 600f),
+        label = "pressScale",
+    )
+    graphicsLayer { scaleX = s; scaleY = s }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 03 いいねアニメ／13 通知バッジ：値が変わった瞬間にぽんと膨らんで戻る
+//   使い方: Icon(..., modifier = Modifier.popOnChange(liked))   // いいね
+//           Badge(modifier = Modifier.popOnChange(count)) { Text("$count") }   // 件数が増えた
+// ────────────────────────────────────────────────────────────────────
+
+/** [key] が変わるたびに 1 → [peak] → 1 倍（約0.3秒）。最初に描いたときは動かさない */
+fun Modifier.popOnChange(key: Any?, peak: Float = 1.3f): Modifier = composed {
+    val s = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(key) {
+        if (first) { first = false; return@LaunchedEffect }
+        s.snapTo(1f)
+        s.animateTo(1f, keyframes { durationMillis = 300; peak at 120 })
+    }
+    graphicsLayer { scaleX = s.value; scaleY = s.value }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 08 スケルトンスクリーン：画面全体を初めて読み込む間、中身の形の灰色の骨組みを先に出す
+//   UI_REFERENCE 31章：画面全体の読み込みは骨組み、カード1枚なら回転の印。枠だけの骨組みは使わない
+//   1秒未満で終わる読み込みでは出さない（DelayedLoading で包む・APP_RULES H3）
+//   使い方: DelayedLoading(loading && items.isEmpty()) { SkeletonList(rows = 5) }
+// ────────────────────────────────────────────────────────────────────
+
+/** 骨組みの面に、左から右へ流れる淡い光を重ねる（約1.2秒で1往き） */
+fun Modifier.skeleton(shape: Shape = RoundedCornerShape(6.dp)): Modifier = composed {
+    val base = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val shine = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val t by rememberInfiniteTransition(label = "skeleton").animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label = "shine",
+    )
+    this
+        .clip(shape)
+        .background(base)
+        .background(
+            Brush.linearGradient(
+                colors = listOf(base, shine, base),
+                start = Offset(t * 600f - 300f, 0f),
+                end = Offset(t * 600f + 300f, 0f),
+            )
+        )
+}
+
+/** 一覧の骨組み（丸い印＋2行の文字の形）を [rows] 行。読み上げは「読み込み中」と1回だけ言う */
+@Composable
+fun SkeletonList(rows: Int = 5, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier.semantics { contentDescription = "読み込み中" },
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        repeat(rows) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).skeleton(CircleShape))
+                Spacer(Modifier.width(12.dp))
+                androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.fillMaxWidth(0.7f).height(14.dp).skeleton())
+                    Box(Modifier.fillMaxWidth(0.45f).height(12.dp).skeleton())
+                }
+            }
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 11 ローディング完了：回転の印が、終わったらチェック（失敗なら ✕）に替わる
+//   使い方: ProgressDone(state = if (busy) DoneState.Running else DoneState.Done)
+// ────────────────────────────────────────────────────────────────────
+
+/** 進み具合の3つの状態（待機は何も出さない） */
+enum class DoneState { Idle, Running, Done, Failed }
+
+/** [state] に合わせて 回転の印 → ✓（成功）／✕（失敗）を切り替える。✓ と ✕ はぽんと出る */
+@Composable
+fun ProgressDone(state: DoneState, modifier: Modifier = Modifier, size: Dp = 24.dp) {
+    AnimatedContent(
+        targetState = state,
+        transitionSpec = { (fadeIn(tween(150)) + scaleIn(spring(dampingRatio = 0.5f), initialScale = 0.6f)) togetherWith fadeOut(tween(100)) },
+        label = "progressDone",
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center,
+    ) { s ->
+        when (s) {
+            DoneState.Idle -> Box(Modifier.size(size))
+            DoneState.Running -> CircularProgressIndicator(Modifier.size(size * 0.85f), strokeWidth = 2.5.dp)
+            DoneState.Done -> Icon(Icons.Filled.Check, contentDescription = "完了", tint = Sem.fg(Tone.OK), modifier = Modifier.size(size))
+            DoneState.Failed -> Icon(Icons.Filled.Close, contentDescription = "失敗", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(size))
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 07 送信アニメ：押したボタン自体が「送信中…」→「✓ 送信しました」に替わり、少しして元に戻る
+//   保存・送信・書き出しなど、押した場所で結果を見せたいとき。画面下の知らせ（H6）と二重に出さない
+//   使い方: SendButton(label = "保存", doneLabel = "保存しました", state = st, onClick = { ... })
+//           st は呼ぶ側が Idle → Running → Done/Failed と進め、[onSettled] で Idle に戻す
+// ────────────────────────────────────────────────────────────────────
+
+/** 状態に合わせて文字と印が替わるボタン。Running の間は押せない。Done/Failed は [holdMs] 後に [onSettled] */
+@Composable
+fun SendButton(
+    label: String,
+    doneLabel: String,
+    state: DoneState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    failedLabel: String = "できませんでした",
+    holdMs: Long = 1500,
+    onSettled: () -> Unit = {},
+) {
+    val src = remember { MutableInteractionSource() }
+    LaunchedEffect(state) {
+        if (state == DoneState.Done || state == DoneState.Failed) {
+            kotlinx.coroutines.delay(holdMs)
+            onSettled()
+        }
+    }
+    Button(
+        onClick = onClick,
+        enabled = state != DoneState.Running,
+        interactionSource = src,
+        modifier = modifier.pressScale(src),
+    ) {
+        AnimatedContent(targetState = state, label = "sendButton") { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (s != DoneState.Idle) {
+                    ProgressDone(s, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    when (s) {
+                        DoneState.Idle -> label
+                        DoneState.Running -> "$label 中…"
+                        DoneState.Done -> doneLabel
+                        DoneState.Failed -> failedLabel
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 06 スワイプ確定：つまみを右端まで滑らせたときだけ実行する（押し間違いで困る操作向け）
+//   削除・全部消す・送金のような取り消せない操作に。ふだんの操作には使わない（手間が増える）
+//   途中で離すと戻る。右端で「確定」の振動。読み上げ（TalkBack）では2回タップで実行できるようにする
+//   使い方: SwipeToConfirm(text = "滑らせて全部削除", onConfirm = { ... })
+// ────────────────────────────────────────────────────────────────────
+
+/** 横長の溝の左につまみ。右端まで滑らせると [onConfirm]。実行後はつまみを左へ戻す */
+@Composable
+fun SwipeToConfirm(text: String, onConfirm: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val thumb = 52.dp
+    val x = remember { Animatable(0f) }
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(thumb + 8.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            // 読み上げ中は滑らせにくいので、2回タップ（クリックの合図）でも実行できるようにする
+            .semantics {
+                contentDescription = "$text（2回タップで実行）"
+                if (enabled) onClick(label = text) { onConfirm(); true }
+            },
+    ) {
+        val maxPx = with(density) { (maxWidth - thumb - 8.dp).toPx() }.coerceAtLeast(1f)
+        // 溝の文字（つまみが進むほど薄くする）
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 1f - (x.value / maxPx).coerceIn(0f, 1f)),
+            modifier = Modifier.align(Alignment.Center).padding(start = thumb),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .padding(4.dp)
+                .offset { IntOffset(x.value.roundToInt(), 0) }
+                .size(thumb)
+                .draggable(
+                    enabled = enabled,
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { d -> scope.launch { x.snapTo((x.value + d).coerceIn(0f, maxPx)) } },
+                    onDragStopped = {
+                        if (x.value >= maxPx * 0.95f) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            x.animateTo(maxPx, tween(80))
+                            onConfirm()
+                        }
+                        // 届かなければ・実行した後も左へ戻す
+                        x.animateTo(0f, spring(dampingRatio = 0.7f))
+                    },
+                ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+            }
         }
     }
 }
