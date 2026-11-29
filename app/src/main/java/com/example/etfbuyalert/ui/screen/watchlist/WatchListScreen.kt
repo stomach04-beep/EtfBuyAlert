@@ -37,6 +37,7 @@ import com.example.etfbuyalert.ui.kit.AppSnackbarHost
 import com.example.etfbuyalert.ui.kit.Fmt
 import com.example.etfbuyalert.ui.kit.InfoToggle
 import com.example.etfbuyalert.ui.kit.Panel
+import com.example.etfbuyalert.ui.kit.popOnChange
 import com.example.etfbuyalert.ui.kit.Sem
 import com.example.etfbuyalert.ui.kit.TabInfoBar
 import com.example.etfbuyalert.ui.kit.Tone
@@ -531,7 +532,9 @@ private fun EtfCard(
                     Icon(
                         imageVector = if (bookmarked) Icons.Filled.Star else Icons.Outlined.StarBorder,
                         contentDescription = if (bookmarked) "ブックマークを外す" else "ブックマークに追加",
-                        tint = if (bookmarked) bookmarkColor() else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (bookmarked) bookmarkColor() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        // 切り替えた瞬間に★をぽんと膨らませ、押したことが伝わるようにする
+                        modifier = Modifier.popOnChange(bookmarked)
                     )
                 }
             }
