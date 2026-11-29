@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.ui.changeColor
 import com.example.etfbuyalert.ui.kit.AppSnackbarHost
+import com.example.etfbuyalert.ui.kit.ChangeMark
 import com.example.etfbuyalert.ui.kit.Fmt
+import com.example.etfbuyalert.ui.kit.flashOnChange
+import com.example.etfbuyalert.ui.kit.rememberLastSeen
+import com.example.etfbuyalert.ui.kit.toneChange
 import com.example.etfbuyalert.ui.kit.InfoToggle
 import com.example.etfbuyalert.ui.kit.Panel
 import com.example.etfbuyalert.ui.kit.popOnChange
@@ -94,6 +99,17 @@ fun WatchListScreen(
     // 最終同期の時刻（今日 07:12／今年 10/22(水) 07:12。書き方は UiKit の Fmt に統一）
     val syncText = if (lastSyncAt > 0) "最終同期 ${Fmt.dateTime(lastSyncAt)}" + (if (lastSyncOk) "" else "（失敗）")
                    else "未同期"
+
+    // v1.40：前回この画面を離れたときのゾーン（行のキー→ゾーン名）。変わった行に「前回 通常→押し目」の印を出す。
+    // 絞り込み中のタブに関係なく全銘柄で覚える（タブを替えても前回が抜けないように）。
+    // 取得なし（—）は段階ではないので覚えない（「前回 —→押し目」のような印を出さない）
+    val zoneNow = remember(etfStates) {
+        etfStates.mapNotNull { st ->
+            val z = AlertEngine.currentZone(st)
+            if (z == AlertEngine.Zone.NODATA) null else rowKey(st) to z.label
+        }.toMap()
+    }
+    val zonePrev = rememberLastSeen("watchlist_zones", zoneNow)
 
     // 2026-10-25 APP_RULES.md A2：アプリ名の見出しは主画面（AppNavigation）の1か所に移したので、
     // ここはタブの先頭の細い行（最終同期の時刻＋更新ボタン）にした。スナックバーは下端に重ねる
@@ -206,10 +222,11 @@ fun WatchListScreen(
                     }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(shown, key = { it.pageId.ifBlank { it.ticker } }) { st ->
+                        items(shown, key = { rowKey(it) }) { st ->
                             EtfCard(
                                 st,
                                 showKind = showKind,
+                                prevZone = zonePrev?.get(rowKey(st)),
                                 bookmarked = st.bookmarked,
                                 onToggleBookmark = { onToggleBookmark(st.ticker) },
                                 onClick = { onEtfClick(st.ticker) }
@@ -243,6 +260,9 @@ fun WatchListScreen(
         }
     }
 }
+
+// v1.40：一覧の行のキー（LazyColumn の key と「前回のゾーン」の覚え先で同じものを使う＝1か所に定義）
+private fun rowKey(st: EtfState): String = st.pageId.ifBlank { st.ticker }
 
 /**
  * ティッカー／銘柄名のインクリメンタル検索欄（1文字打つごとに絞り込む）。
@@ -490,11 +510,14 @@ private fun EmptyState() {
 private fun EtfCard(
     st: EtfState,
     showKind: Boolean = true,
+    prevZone: String? = null,
     bookmarked: Boolean = false,
     onToggleBookmark: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val zone = AlertEngine.currentZone(st)
+    // v1.40：前回開いたときとゾーンが違えば「前回 通常→押し目」の印（同じ・初回・取得なしは null＝何も出さない）
+    val zoneNote = if (zone == AlertEngine.Zone.NODATA) null else toneChange(prevZone, zone.label, zoneTone(zone))
     // 2026-10-23 表示の決まり UiKit：Card（1段上の地）をやめ、影・枠なしの面 Panel で区切る
     Panel(
         onClick = onClick,
@@ -542,6 +565,8 @@ private fun EtfCard(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    // v1.40：ゾーンが前回から変わった印は名前の下に置く（右の札の列に入れると長い一言が名前を押し縮める）
+                    ChangeMark(zoneNote)
                 }
                 ZoneBadge(zone)
                 // ブックマークの切替（押すと即保存され、★タブの対象になる）。押す場所は既定の48dp
@@ -591,13 +616,24 @@ private fun EtfCard(
                         textAlign = TextAlign.End
                     )
                 } else {
+                    // v1.40：更新で価格が変わったら、数字の地を一瞬うっすら光らせる（数字・色はそのまま）。
+                    // 光の色は「直前に見えていた価格→今の価格」の向き（＋赤・−青＝Sem.sign）。
+                    // 直前の価格は描き終えた後（SideEffect）に更新するので、remember(price) の計算では前の値が読める
+                    val price = st.price
+                    var shownPrice by remember { mutableStateOf(price) }
+                    val priceDir = remember(price) {
+                        val p = shownPrice
+                        if (p != null && price != null) price - p else 0.0
+                    }
+                    SideEffect { shownPrice = price }
                     Text(
-                        Money.format(st.ticker, st.price),
+                        Money.format(st.ticker, price),
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
                         style = TextStyle.Default.num(),
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        modifier = Modifier.flashOnChange(key = price, color = Sem.sign(priceDir))
                     )
                 }
             }
@@ -699,6 +735,14 @@ private fun ZoneBadge(zone: AlertEngine.Zone) {
         AlertEngine.Zone.BREAKOUT -> ToneChip(zone.label, Tone.INFO)
         AlertEngine.Zone.NORMAL, AlertEngine.Zone.NODATA -> ToneChip(zone.label, Tone.NORMAL)
     }
+}
+
+// v1.40：「前回からゾーンが変わった」印の色。ZoneBadge の色分けに合わせる
+// （損切り＝危険・順張り＝情報・通常＝色なし）。押し目・深押しの primary は Tone に無いので情報の色にする
+private fun zoneTone(zone: AlertEngine.Zone): Tone = when (zone) {
+    AlertEngine.Zone.STOP -> Tone.CRIT
+    AlertEngine.Zone.DEEP, AlertEngine.Zone.DIP, AlertEngine.Zone.BREAKOUT -> Tone.INFO
+    AlertEngine.Zone.NORMAL, AlertEngine.Zone.NODATA -> Tone.NORMAL
 }
 
 // 買いの合図の札（ToneChip と同じ形で、色だけテーマの primary）。
