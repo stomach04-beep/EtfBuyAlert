@@ -8,6 +8,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +22,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +40,7 @@ import com.example.etfbuyalert.ui.kit.ScreenHeader
 import com.example.etfbuyalert.ui.kit.Sem
 import com.example.etfbuyalert.ui.kit.Tone
 import com.example.etfbuyalert.ui.kit.num
+import com.example.etfbuyalert.ui.kit.scrubIndex
 import java.time.Instant
 import java.time.ZoneId
 
@@ -132,17 +139,44 @@ fun EtfDetailScreen(
             }
 
             // チャート本体（2026-10-23 表示の決まり UiKit：Card の1段上の地をやめ、影・枠なしの面 Panel に）
+            // v1.40：グラフを長押ししてからなぞると、その日の終値を読める（UiKit 19 の scrubIndex）。
+            // 期間を切り替えたら（chart が替わったら）なぞり中の位置は捨てる
+            var scrub by remember(chart) { mutableStateOf<Int?>(null) }
+            val canDraw = chart != null && chart.points.size >= 2
             Panel(modifier = Modifier.fillMaxWidth()) {
+              Column(Modifier.fillMaxWidth()) {
+                // v1.40：なぞっている所の「日付　値」（なぞっていないときは使い方の一言）。
+                // 高さを固定して、表示が替わっても下のグラフが上下に動かないようにする
+                // （読み込み中・取得失敗でも24dpの行は残し、凡例より下が読み込みのたびに跳ねないようにする）
+                Box(
+                    Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (canDraw && chart != null) {
+                        val i = scrub?.takeIf { it in chart.points.indices }
+                        if (i == null) {
+                            Text("長押ししてから横になぞると値が出ます", fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            val pt = chart.points[i]
+                            Text("${fmtDate(pt.t)}　${Money.format(state.ticker, pt.close)}",
+                                fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                style = TextStyle.Default.num(), maxLines = 1)
+                        }
+                    }
+                }
                 Box(Modifier.fillMaxWidth().height(280.dp).padding(8.dp), contentAlignment = Alignment.Center) {
                     when {
-                        chart != null && chart.points.size >= 2 ->
-                            PriceChart(chart, state, colors)
+                        canDraw && chart != null ->
+                            PriceChart(chart, state, colors, scrub) { scrub = it }
                         chartLoading ->
                             CircularProgressIndicator()
                         else ->
                             Text("チャートを取得できませんでした", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+              }
             }
 
             // 凡例
@@ -163,13 +197,32 @@ fun EtfDetailScreen(
     }
 }
 
+// 右側のライン値ラベル（押・深・順・損）の余白（px）。描画と「なぞる範囲」で同じ値を使う（v1.40：1か所に定義）
+private const val CHART_RIGHT_PAD_PX = 96f
+
 // 価格チャート（折れ線＋各ラインの水平線）
+// v1.40：scrub＝なぞっている点の番号（null＝なぞっていない）。onScrub へ指の位置の点の番号を返す
 @Composable
-private fun PriceChart(chart: ChartSeries, state: EtfState, colors: LineColors) {
+private fun PriceChart(
+    chart: ChartSeries,
+    state: EtfState,
+    colors: LineColors,
+    scrub: Int?,
+    onScrub: (Int?) -> Unit
+) {
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
     // 軸ラベルの色（直書きの LTGRAY だとライトテーマで読めないため補足色に）
     val axisArgb = colors.axisLabel.toArgb()
+    // v1.40：なぞったときの縦線の色（補足色の60%）
+    val guide = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    // v1.40：なぞる範囲＝折れ線の描かれている幅（右のラベル余白を除く）。scrubIndex は受け取った幅を
+    // 左端〜右端の等間隔とみなすので、余白を外した箱に付けると下の x(i) と点の位置がそろう
+    val rightPadDp = with(LocalDensity.current) { CHART_RIGHT_PAD_PX.toDp() }
+    // scrubIndex は点の数が同じ間は最初の関数を持ち続けるので、いつも最新の onScrub を呼ぶようにする
+    // （同じ点の数のまま chart が取り直されると、古い状態へ書いてしまうのを防ぐ）
+    val onScrubLatest by rememberUpdatedState(onScrub)
 
+    Box(Modifier.fillMaxSize()) {
     Canvas(Modifier.fillMaxSize()) {
         val pts = chart.points
         val closes = pts.map { it.close }
@@ -190,7 +243,7 @@ private fun PriceChart(chart: ChartSeries, state: EtfState, colors: LineColors) 
         minV -= padV; maxV += padV
 
         val leftPad = 0f
-        val rightPad = 96f   // 右側にライン値ラベルの余白
+        val rightPad = CHART_RIGHT_PAD_PX   // 右側にライン値ラベルの余白
         val topPad = 8f
         val bottomPad = 22f  // 下に日付ラベル
         val w = size.width - leftPad - rightPad
@@ -246,6 +299,17 @@ private fun PriceChart(chart: ChartSeries, state: EtfState, colors: LineColors) 
             val endLabel = fmtDate(pts.last().t)
             drawText(endLabel, leftPad + w - tp.measureText(endLabel), size.height - 4f, tp)
         }
+
+        // v1.40：なぞっている点に縦線（補足色60%・1dp）と点（線の色・半径5dp）。なぞっていないときは何も足さない
+        val si = scrub
+        if (si != null && si in pts.indices) {
+            val sx = x(si)
+            drawLine(guide, Offset(sx, topPad), Offset(sx, topPad + h), strokeWidth = 1.dp.toPx())
+            drawCircle(colors.price, radius = 5.dp.toPx(), center = Offset(sx, y(pts[si].close)))
+        }
+    }
+    // v1.40：長押し→なぞる指を受ける透明な箱（折れ線の幅だけ）。見た目は何も描かない
+    Box(Modifier.fillMaxSize().padding(end = rightPadDp).scrubIndex(count = chart.points.size) { onScrubLatest(it) })
     }
 }
 
