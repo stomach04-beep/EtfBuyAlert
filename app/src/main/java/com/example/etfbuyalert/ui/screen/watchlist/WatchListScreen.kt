@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,10 +109,19 @@ fun WatchListScreen(
                 )
             }
         }
+        // 2026-11-29 v1.39：一覧を下に引いて更新（UI_REFERENCE 39章の14・標準の PullToRefreshBox）。
+        // 呼ぶのは右上の更新ボタンと同じ onRefresh。上から降りる輪は「引いたとき」だけ出す
+        // （起動時の自動同期は従来どおり細い進み具合の帯だけ。輪と帯が二重に出ないように）
+        var pulled by remember { mutableStateOf(false) }
+        LaunchedEffect(isLoading) { if (!isLoading) pulled = false }
+        PullToRefreshBox(
+            isRefreshing = pulled && isLoading,
+            onRefresh = { pulled = true; onRefresh() },
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        ) {
         Column(
             Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
                 .padding(horizontal = 12.dp)
         ) {
             if (isLoading) {
@@ -173,7 +184,11 @@ fun WatchListScreen(
                         watchTab == Settings.TAB_RTX || watchTab == Settings.TAB_PICKAXE
 
                 if (shown.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
+                    // 0件のときも下に引けるよう、残りの高さいっぱいのスクロールできる箱にする
+                    Box(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
                         Text(
                             when {
                                 // 検索して0件のときは「タブのせいではない」ことを明示する
@@ -218,6 +233,7 @@ fun WatchListScreen(
                 }
             }
         }
+        } // PullToRefreshBox の終わり
       }
         // ブックマーク保存の失敗を知らせるスナックバー（画面の下端に重ねる）
         // 2026-11-12 v1.35：素の SnackbarHost（明るい表示で薄紫に浮く）をやめ、共通の AppSnackbarHost にそろえた
@@ -455,7 +471,8 @@ private fun ErrorBanner(message: String) {
 @Composable
 private fun EmptyState() {
     Column(
-        Modifier.fillMaxSize(),
+        // 銘柄が0件のときも下に引いて更新できるよう、スクロールできる入れ物にする（v1.39）
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

@@ -17,7 +17,7 @@ android {
         targetSdk = 36
         // 2026-07-29: グループ表示→月次ライン→判定見直し→まとめ通知→週足RSI→MA200端末内計算
         // →4タブ化→★ブックマーク と8回の機能追加を経て 1.0 のままだったので実態へ。
-        versionCode = 38
+        versionCode = 39
         // 2026-08-16: 価格チェックの遅延（最大13時間の空白）を修正
         // ＝アラーム自己連鎖へ移行・ネットワーク制約の撤去・電池最適化除外の導線を設定画面へ
         // 2026-08-20 v1.22: 履歴の頑健化（分配金調整済みを優先・偽の値飛びを除去）。
@@ -35,7 +35,8 @@ android {
         // 2026-11-01 v1.33: 見出しの左にアプリアイコン、見出しとタブの後ろに Gemini で描いた絵を敷いた（案3-3・UiKit の HeaderBackdrop／HeaderAppIcon）
         // 2026-11-26 v1.37: 割安の加点（Notion「割安加点」列・PC の value-screen/notify_value が書く）を監視カードの札と通知文の1行に出す
         // 2026-11-29 v1.38: UiKit を配り直し（7章 小さな動き）、全消去は滑らせて確定・★の切替でぽんと膨らむ
-        versionName = "1.38"
+        // 2026-11-29 v1.39: 監視の一覧を下に引いて更新（標準の PullToRefreshBox・更新ボタンと同じ処理）
+        versionName = "1.39"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
