@@ -209,7 +209,7 @@ object NotificationHelper {
         )
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_buy_ladder)
-            .setColor(android.graphics.Color.parseColor("#2979FF"))
+            // setColor は付けない（常駐通知以外では効かず、色の決まりとも合わない。APP_RULES D4・v1.41）
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

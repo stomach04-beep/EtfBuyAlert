@@ -2,9 +2,7 @@ package com.example.etfbuyalert.alarm
 
 import android.content.Context
 import android.util.Log
-import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -66,9 +64,10 @@ object CatchUpHelper {
 
         // 取りこぼし → 即時実行
         Log.w(TAG, "朝サマリ取りこぼし検出 → 即時実行")
-        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        // 通信の条件は付けない（v1.41。定刻側 AlarmReceiver と同じ）。
+        //   同じ一意名＋KEEP なので、条件付きの仕事が通信待ちで残ると、翌朝7:00の定刻の仕事まで
+        //   KEEP で捨てられ、朝のまとめが届かなかった。通信できない回は前回値で続行する設計
         val req = OneTimeWorkRequestBuilder<DataUpdateWorker>()
-            .setConstraints(constraints)
             .setInputData(workDataOf(DataUpdateWorker.KEY_UPDATE_TYPE to UpdateType.MORNING_SUMMARY.name))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
