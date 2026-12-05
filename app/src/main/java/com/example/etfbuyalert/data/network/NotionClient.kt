@@ -161,8 +161,9 @@ object NotionClient {
                 ?: return SyncResult(false, emptyList(), "Notionの続きのページを取れませんでした（今回の同期は見送り）")  // 途中までを成功にしない（v1.41）
         }
         // 上限10ページ（1000件）到達 → 暴走防止のため打ち切り、取得できたぶんまで返す
-        Log.w(TAG, "ページ数上限($maxPages)に到達。取得済み ${all.size} 件で打ち切り")
-        return SyncResult(true, all, null)
+        // 上限で打ち切った残りの銘柄が監視から外れないよう、途中までを成功にしない（v1.42。2026-12-05 時点 356行・上限1,000行）
+        Log.w(TAG, "ページ数上限($maxPages)に到達。取得済み ${all.size} 件・今回の同期は見送り")
+        return SyncResult(false, emptyList(), "Notionの行が上限（${maxPages}ページ）を超えました（今回の同期は見送り）")
     }
 
     /**
@@ -302,11 +303,11 @@ object NotionClient {
     }
 
     // 1ページぶんの読み取り結果。failedRows＝例外で読めなかった行の数（v1.41）
-    private class ParsedPage(val rows: List<NotionEtf>, val failedRows: Int)
+    internal class ParsedPage(val rows: List<NotionEtf>, val failedRows: Int)
 
     // クエリ結果のJSON（1ページぶん）から銘柄リストを取り出す
     // v1.41：例外は1行ずつ受け、読めなかった行を数える（以前はページ全体を try で包み、1行の例外で残りの行が黙って消えた）
-    private fun parse(root: JsonObject): ParsedPage {
+    internal fun parse(root: JsonObject): ParsedPage {
         val list = mutableListOf<NotionEtf>()
         var failed = 0
         val results = try {
