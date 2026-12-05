@@ -145,13 +145,20 @@ object NotionClient {
             val root = pageRoot
                 ?: return SyncResult(false, emptyList(), "Notionに接続できません: ${lastError ?: "不明なエラー"}")
 
-            all.addAll(parse(root))
+            // 1行でも読めなかったら、その回は失敗にする（v1.41）。
+            //   途中までの結果を成功として返すと、読めなかった銘柄が同期で監視から外れ、
+            //   戻ったときに通知済みの印が消えていて「押し目到達」や「新規」がもう一度鳴っていた
+            val parsed = parse(root)
+            if (parsed.failedRows > 0) {
+                return SyncResult(false, emptyList(), "Notionの${parsed.failedRows}行を読めませんでした（今回の同期は見送り）")
+            }
+            all.addAll(parsed.rows)
 
             // 次ページが無ければ完了
             val hasMore = root.get("has_more")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
             if (!hasMore) return SyncResult(true, all, null)
             startCursor = root.get("next_cursor")?.takeIf { !it.isJsonNull }?.asString
-                ?: return SyncResult(true, all, null)  // カーソル欠損なら安全側でここまでを返す
+                ?: return SyncResult(false, emptyList(), "Notionの続きのページを取れませんでした（今回の同期は見送り）")  // 途中までを成功にしない（v1.41）
         }
         // 上限10ページ（1000件）到達 → 暴走防止のため打ち切り、取得できたぶんまで返す
         Log.w(TAG, "ページ数上限($maxPages)に到達。取得済み ${all.size} 件で打ち切り")
@@ -294,12 +301,22 @@ object NotionClient {
         else -> "Notionエラー HTTP $code"
     }
 
+    // 1ページぶんの読み取り結果。failedRows＝例外で読めなかった行の数（v1.41）
+    private class ParsedPage(val rows: List<NotionEtf>, val failedRows: Int)
+
     // クエリ結果のJSON（1ページぶん）から銘柄リストを取り出す
-    private fun parse(root: JsonObject): List<NotionEtf> {
+    // v1.41：例外は1行ずつ受け、読めなかった行を数える（以前はページ全体を try で包み、1行の例外で残りの行が黙って消えた）
+    private fun parse(root: JsonObject): ParsedPage {
         val list = mutableListOf<NotionEtf>()
-        try {
-            val results = root.getAsJsonArray("results") ?: return list
-            for (el in results) {
+        var failed = 0
+        val results = try {
+            root.getAsJsonArray("results")
+        } catch (e: Exception) {
+            Log.e(TAG, "パース例外（results）: ${e.message}")
+            return ParsedPage(list, 1)
+        } ?: return ParsedPage(list, 0)
+        for (el in results) {
+            try {
                 val page = el.asJsonObject
                 val pageId = page.get("id")?.asString ?: continue
                 val props = page.getAsJsonObject("properties") ?: continue
@@ -348,11 +365,12 @@ object NotionClient {
                         valueFlagDate = dateStart(props, "割安加点の基準日")
                     )
                 )
+            } catch (e: Exception) {
+                failed++
+                Log.e(TAG, "パース例外（1行）: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "パース例外: ${e.message}")
         }
-        return list
+        return ParsedPage(list, failed)
     }
 
     // ===== プロパティ型ごとの値取り出しヘルパー =====
