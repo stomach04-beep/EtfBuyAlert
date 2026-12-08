@@ -135,6 +135,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+// 7章 24 考え中ドット・25 コピー完了（2026-12-03）
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalContext
 
 /**
  * 表示の決まり（全アプリ共通の UI 部品）— 2026-10-23 導入。原本は _shared\UiKit.kt.template。
@@ -161,7 +169,7 @@ import kotlin.math.roundToInt
  *     例外：見出し（とすぐ下のタブの列）と中身の境目には1本の線を引く（HeaderDivider・2026-10-24 ユーザー指示）
  *     例外2：Panel には細い枠線（1dp・補足色45%）を引く（2026-10-28。面の明るさの差だけでは境目が見えなかった）
  *     数字と英字だけ Inter（NumFont）。投資の一覧には1色の小さな推移グラフ（Sparkline）
- *  6. 小さな動きは名前で選ぶ（2026-11-29）：シェイク・スケルトン・送信アニメなどは7章の部品、
+ *  6. 小さな動きは名前で選ぶ（2026-11-29・12-03 に考え中ドット・コピー完了）：シェイク・スケルトン・送信アニメなどは7章の部品、
  *     標準部品で足りる動きと頼み方の例は UI_REFERENCE.md 39章の対応表
  */
 
@@ -455,6 +463,8 @@ fun ToneChip(text: String, tone: Tone, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         color = Sem.fg(tone),
         maxLines = 1,
+        // 幅が足りないとき黙って欠けないよう「…」を出す（2026-12-08 全アプリの文字欠け点検・APP_RULES C2）
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Sem.bg(tone))
@@ -1063,6 +1073,8 @@ fun ToneLabel(text: String, tone: Tone, modifier: Modifier = Modifier) {
         fontWeight = FontWeight.Bold,
         color = Sem.fg(tone),
         maxLines = 1,
+        // 幅が足りないとき黙って欠けないよう「…」を出す（2026-12-08・APP_RULES C2）
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.surface)
@@ -1348,7 +1360,8 @@ fun StatusNotice(
                     // 左右の内側は TextButton の既定と同じ12dp（ボタンの幅を広げない＝題名を折らない）
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
                 ) {
-                    Text(actionLabel, fontWeight = FontWeight.Bold, maxLines = 1)
+                    // 黙って欠けないよう「…」を出す（2026-12-08・APP_RULES C2）
+                    Text(actionLabel, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1480,7 +1493,8 @@ fun AppSnackbarHost(host: SnackbarHostState) {
                         colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = cs.surface),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                     ) {
-                        Text(label, fontWeight = FontWeight.Bold, maxLines = 1)
+                        // 黙って欠けないよう「…」を出す（2026-12-08・APP_RULES C2）
+                        Text(label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             },
@@ -1492,9 +1506,12 @@ fun AppSnackbarHost(host: SnackbarHostState) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 7. 小さな動き（ボタンプレス・いいね／バッジ・スケルトン・ローディング完了・送信・スワイプ確定・シェイク）
+// 7. 小さな動き（ボタンプレス・いいね／バッジ・スケルトン・ローディング完了・送信・スワイプ確定・シェイク・考え中ドット・コピー完了）
 //    2026-11-29 RainAlert の UiKitTrial で試作し、見本帳 MotionPreviewActivity を経て利用者が承認して原本へ移した。
 //    X の投稿「アプリの小さな動き16選」のうち、Material 3 の標準部品に無い7つ。16種類の対応表は UI_REFERENCE.md の 39章。
+//    2026-12-03 に「AIアプリ開発で使える小技アニメーション30選」から2つ（24 考え中ドット・25 コピー完了）を
+//    YouTube要約 Groq の UiKitTrial で試作し、実機確認と利用者の承認を経て足した（30項目の採否は
+//    Claud Code\android-motion-ideas-2026-12-03\30選の対応表.md）
 //    - 動きは 0.1〜0.4 秒。端末の「アニメーションを無効」では Compose が時間を0にするので、動かずに終わる
 //    - 振動は Android 標準の触覚（HapticFeedbackConstants）だけ使う。新しい権限は要らない
 // ═══════════════════════════════════════════════════════════════
@@ -1702,11 +1719,23 @@ fun SendButton(
 //   削除・全部消す・送金のような取り消せない操作に。ふだんの操作には使わない（手間が増える）
 //   途中で離すと戻る。右端で「確定」の振動。読み上げ（TalkBack）では2回タップで実行できるようにする
 //   使い方: SwipeToConfirm(text = "滑らせて全部削除", onConfirm = { ... })
+//   つまみの色：既定は primary。画面の主役でない所（履歴の欄の削除など）で目立ちすぎるときは控えめ色にする
+//     SwipeToConfirm(..., thumbColor = MaterialTheme.colorScheme.secondaryContainer,
+//                    thumbContentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+//     赤（error 系）は使わない（赤は＋の色・警告と紛れる。APP_RULES の色の決まり）
 // ────────────────────────────────────────────────────────────────────
 
 /** 横長の溝の左につまみ。右端まで滑らせると [onConfirm]。実行後はつまみを左へ戻す */
 @Composable
-fun SwipeToConfirm(text: String, onConfirm: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun SwipeToConfirm(
+    text: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    // つまみの塗りと矢印の色（既定は今までどおり primary／onPrimary）
+    thumbColor: Color = MaterialTheme.colorScheme.primary,
+    thumbContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -1736,7 +1765,7 @@ fun SwipeToConfirm(text: String, onConfirm: () -> Unit, modifier: Modifier = Mod
         )
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
+            color = thumbColor,
             modifier = Modifier
                 .padding(4.dp)
                 .offset { IntOffset(x.value.roundToInt(), 0) }
@@ -1757,9 +1786,134 @@ fun SwipeToConfirm(text: String, onConfirm: () -> Unit, modifier: Modifier = Mod
                 ),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = thumbContentColor)
             }
         }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 24 考え中ドット：AI の返事を待つ間、点を3つ順に跳ねさせる（2026-12-03 YouTube要約 Groq v1.9 で試作）
+//   回転の印（CircularProgressIndicator）の代わりに置く。待ちの印は画面に1か所だけ（H3）
+//   「〜が回答中...」の文は呼ぶ側で横に残す（点だけでは何を待っているか分からない）
+//   DelayedLoading で包み、1秒未満の待ちでは出さない（H3）
+//   端末の「アニメーションを無効」では点が止まって並ぶだけ（Compose が時間を0にする）
+//   使い方: DelayedLoading(loading = 待ち中) { Row { ThinkingDots(); Spacer(Modifier.width(10.dp)); Text("Groqが回答中...") } }
+// ────────────────────────────────────────────────────────────────────
+
+/** 3つの点が 0.15 秒ずつずれて上下に跳ねる。読み上げは「考え中」 */
+@Composable
+fun ThinkingDots(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    dot: Dp = 6.dp,
+) {
+    val t = rememberInfiniteTransition(label = "thinkingDots")
+    Row(
+        modifier = modifier.semantics { contentDescription = "考え中" },
+        horizontalArrangement = Arrangement.spacedBy(dot * 0.7f),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { i ->
+            // 1周 0.9 秒：前半 0.3 秒で上がって下り、残りは休む。点ごとに 0.15 秒遅らせる
+            val lift by t.animateFloat(
+                initialValue = 0f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(
+                    animation = keyframes {
+                        durationMillis = 900
+                        0f at 0
+                        1f at 150
+                        0f at 300
+                        0f at 900
+                    },
+                    repeatMode = RepeatMode.Restart,
+                    initialStartOffset = StartOffset(i * 150),
+                ),
+                label = "dot$i",
+            )
+            Box(
+                Modifier
+                    .size(dot)
+                    .graphicsLayer {
+                        // 点の高さぶんだけ跳ねる。跳ねている間だけ少し濃くする
+                        translationY = -lift * dot.toPx()
+                        alpha = 0.45f + 0.55f * lift
+                    }
+                    .background(color, CircleShape)
+            )
+        }
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// 25 コピー完了：コピーを押したら、そのボタンが1秒だけ「✓ コピー済み」に替わる（2026-12-03 YouTube要約 Groq v1.9 で試作）
+//   Toast も画面下の知らせ（H6）も出さない（押した場所で結果を見せる＝07 送信アニメと同じ考え方。二重に知らせない）
+//   07 SendButton は塗りのボタンで、横に並ぶ「共有」（枠線）や吹き出しの中の小さな文字ボタンと
+//   形がそろわないため、枠線（outlined=true）と文字だけ（false）の2つの形を持つ
+//   完了の文言は5文字前後にする（「コピーしました」は半幅で「コピーし」と黙って欠けた・2026-12-03 実機）
+//   ✓ の印は 11 と同じ ProgressDone（ぽんと出る）を使う
+//   使い方: CopyButton(text = 要約, clipLabel = "YouTube要約", modifier = Modifier.weight(1f))
+//           吹き出しの中: CopyButton(text = 回答, clipLabel = "AI回答", outlined = false)
+// ────────────────────────────────────────────────────────────────────
+
+/** 押すと [text] をクリップボードへ写し、[holdMs] の間だけ ✓ と [doneLabel] を出す */
+@Composable
+fun CopyButton(
+    text: String,
+    clipLabel: String,
+    modifier: Modifier = Modifier,
+    outlined: Boolean = true,
+    label: String = "コピー",
+    // Android 13 以降は OS も「コピーしました。」を出すので、ここは短い印で足りる
+    doneLabel: String = "コピー済み",
+    holdMs: Long = 1000,
+) {
+    val context = LocalContext.current
+    // 押した回数を鍵にして、続けて押しても毎回1秒数え直す
+    var copiedAt by remember { mutableStateOf(0) }
+    val done = copiedAt > 0
+    LaunchedEffect(copiedAt) {
+        if (copiedAt > 0) {
+            kotlinx.coroutines.delay(holdMs)
+            copiedAt = 0
+        }
+    }
+    val onClick = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, text))
+        copiedAt += 1
+    }
+    // 中身：コピー済みの間だけ ✓ を前に出す。文字は「コピー」⇔「コピー済み」
+    val content: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (done) {
+                ProgressDone(DoneState.Done, size = if (outlined) 18.dp else 14.dp)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                if (done) doneLabel else label,
+                style = if (outlined) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                // 入りきらないときは黙って切らず「…」を付ける
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (outlined) {
+        // 左右の余白は標準の 24dp だと半幅で「コピー済」と欠けた（2026-12-03 実機・文字1.15倍）ので 12dp に詰める
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) { content() }
+    } else {
+        TextButton(
+            onClick = onClick,
+            modifier = modifier,
+            // 左は0にして、吹き出しの本文の左端と ✓ をそろえる（8dp だと右にずれた・2026-12-03 点検役）
+            contentPadding = PaddingValues(start = 0.dp, end = 8.dp, top = 0.dp, bottom = 0.dp),
+        ) { content() }
     }
 }
 
@@ -1847,7 +2001,8 @@ fun ChangeMark(note: ChangeNote?, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(5.dp))
-            Text(n.text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 2行まで折り返す。1行だと幅の狭い行で「前回比 -0…」と数字が「…」で消えていた（2026-12-08 MacroAlert・APP_RULES C2）
+            Text(n.text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1928,7 +2083,15 @@ fun ScrubChart(
             if (i == null) {
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = guide, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
-                Text("${labels[i]}　${format(values[i])}", style = MaterialTheme.typography.bodyMedium.num(), fontWeight = FontWeight.Bold, maxLines = 1)
+                // ラベルと値を分ける：幅が足りないときはラベルだけ「…」で縮め、数字は欠けさせない
+                // （1つの Text に「ラベル　値」と入れると、全角空白の後ろ＝値が丸ごと消えていた型・2026-12-08）
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        labels[i], style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text("　" + format(values[i]), style = MaterialTheme.typography.bodyMedium.num(), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
             }
         }
         Canvas(Modifier.fillMaxWidth().height(height).scrubIndex(values.size) { idx = it }) {
