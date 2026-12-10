@@ -147,11 +147,17 @@ object NotificationHelper {
      *
      * 沈黙監視と同じく record=false で出す：この警告は「アプリが動いている証拠」ではあるが、
      * これで沈黙時計をリセットすると、価格の通知が止まっていることを隠してしまうため。
+     *
+     * 戻り値: 実際に出せたら true。出せなければ履歴にも残さず false
+     * （呼び出し側は「鳴らした」印を書かない＝通知を戻した次の回にもう一度試せる）
      */
-    fun sendHealthWarning(context: Context, title: String, message: String) {
+    fun sendHealthWarning(context: Context, title: String, message: String): Boolean {
+        // 送り先は毎朝サマリのチャンネル（既定の引数はアラート用なので必ず指定する）
+        if (!canPostNotification(context, CHANNEL_SUMMARY)) return false
         appendHistory(context, "設定チェック", title, message)
         postNotification(context, CHANNEL_SUMMARY, title, message, HEALTH_ID,
             NotificationCompat.PRIORITY_DEFAULT, record = false)
+        return true
     }
 
     // 沈黙監視の警告を送る。
@@ -220,7 +226,8 @@ object NotificationHelper {
 
         context.getSystemService(NotificationManager::class.java).notify(notifyId, notification)
         // 「最後に鳴った日」を記録する（沈黙監視の起点。上のコメント参照）
-        if (record) SilenceWatch.recordNotified(context)
+        // 出せない状態で捨てられた通知では時計を進めない（進めると、戻した後の沈黙警告が遅れる）
+        if (record && canPostNotification(context, channel)) SilenceWatch.recordNotified(context)
     }
 
     // 通知を履歴ファイルへ追記（先頭=最新、上限100件）

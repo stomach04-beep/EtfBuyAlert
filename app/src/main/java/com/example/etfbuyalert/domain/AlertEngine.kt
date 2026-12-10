@@ -191,6 +191,55 @@ object AlertEngine {
     }
 
     /**
+     * 通知を出せるかどうかを踏まえた判定（EtfRepository の2か所の判定はここを通す）。
+     *
+     * 通知が切られている間（canPost=false）に「鳴らすはずのアラート」が出た銘柄は、
+     * 新しく立つはずだった到達の印（各 armed）を立てず、lastZone も据え置いて返す（印の解除は通す）。
+     * 印を進めてしまうと、通知を戻しても同じラインは二度と鳴らない（LESSON-181）。
+     * 設定で通知種別をオフにしたとき（evalLine の enabled=false）に印を進めないのと同じ考え方。
+     *
+     * やり直しの副作用（決めたこと）:
+     *  ・通知OFFの間は毎回の判定で同じアラートが出ては捨てられる。判定は計算だけで通信も履歴の追記も
+     *    しないので負荷は増えない（その間、履歴タブにライン到達は残らない）。
+     *  ・通知を戻した次の回は「その時点の価格」で判定し直す。まだラインの内側なら鳴り、
+     *    すでに戻っていれば鳴らない＝古い出来事が遅れて鳴ることはない。
+     *  ・印（armed・lastZone）は画面の表示には使っていない（バッジは currentZone の生判定）。
+     *
+     * @param canPost 通知を実際に出せる状態か（NotificationHelper.canPostNotification の結果）
+     * @param passes  通知グループのオンオフなど、鳴らしてよいアラートかの絞り込み。
+     *                ここで落ちるもの（設定でオフのグループ）は従来どおり印を進める
+     * @return 保存する状態と、実際に通知へ回すアラート
+     */
+    fun evaluateGated(
+        state: EtfState,
+        t: Toggles,
+        now: Long,
+        canPost: Boolean,
+        passes: (EtfState, Alert) -> Boolean,
+    ): Pair<EtfState, List<Alert>> {
+        val (newState, alerts) = evaluate(state, t, now)
+        val deliver = alerts.filter { passes(newState, it) }
+        if (deliver.isEmpty() || canPost) return newState to deliver
+        // 鳴らすものがあるのに出せない → 「新しく立った印」だけ戻す。印の解除（ラインから離れた）は通す。
+        // 丸ごと判定前へ戻すと解除まで巻き戻り、鳴らし済みの銘柄がいったん戻って再びラインへ落ちたときに
+        // 印が立ったままで、通知を戻しても鳴らない（点検役の指摘・2026-12-10）。
+        // lastZone は据え置く（進めると、通知を戻した回に「ステージ変化」が出なくなる）。
+        // evaluate が書き換えるのは下の8つの印と lastZone だけ（印を足したらここにも足す）
+        val held = newState.copy(
+            dipArmed = state.dipArmed && newState.dipArmed,
+            deepArmed = state.deepArmed && newState.deepArmed,
+            breakoutArmed = state.breakoutArmed && newState.breakoutArmed,
+            stopArmed = state.stopArmed && newState.stopArmed,
+            rsiTake1Armed = state.rsiTake1Armed && newState.rsiTake1Armed,
+            rsiTake2Armed = state.rsiTake2Armed && newState.rsiTake2Armed,
+            sellTrailArmed = state.sellTrailArmed && newState.sellTrailArmed,
+            sellMa50Armed = state.sellMa50Armed && newState.sellMa50Armed,
+            lastZone = state.lastZone,
+        )
+        return held to emptyList()
+    }
+
+    /**
      * 通知文の締めの一言。ラインの根拠が方式ごとに違うので、何を意味する到達なのかを添える。
      *   ADP型 … 配当王・貴族の個別株プール。ラインは「相対利回り＋高値からの下落率」から逆算した価格で、
      *           到達＝質は落ちていないのに叩き売られている状態（＝待ち構えていた場面）。

@@ -140,6 +140,10 @@ class EtfRepository(private val context: Context) {
             zoneChange = Settings.notifyZoneChange(context)
         )
         val now = System.currentTimeMillis()
+        // 通知を実際に出せる状態か（許可・アプリの通知ON・チャンネルON）。1回の同期の中では同じ値を使う。
+        // 出せない間に届いたラインは「到達の印」を進めない＝通知を戻した次の回に鳴る
+        // （印だけ進めると、戻しても同じラインは二度と鳴らない。LESSON-181）。
+        val canPostAlert = NotificationHelper.canPostNotification(context)
         // 閉場中スキップの判定（市場ごとに1回だけ決める。判定は MarketHours が単一の真実の源）。
         // 立会時間外は前回と同じ終値を取り直すだけなので、190銘柄ぶんの通信と電池が丸ごと無駄になる。
         // ただし「その日のクロージング（終値）取得が未実施」なら閉場中でも1回だけ取りに行く。
@@ -163,11 +167,15 @@ class EtfRepository(private val context: Context) {
             if (!force && !plan.fetch) {
                 // 閉場中：通信は一切せず、前回値のまま判定だけ通す（ゾーン記録の連続性を保つ）。
                 // 価格が変わらないので新たなライン到達は起きない＝誤通知にはならない。
+                // 例外：通知が切られていた間に届いたラインは印を進めていないので、
+                // 通知を戻した後の回は閉場中でもここで鳴る（まだラインの内側にいるときだけ）。
                 skipCount++
-                val (kept, keptAlerts) = AlertEngine.evaluate(st, toggles, now)
+                // 判定は済ませ（到達済みの印は進む）、オフのグループは鳴らす手前で落とす（v1.36）。
+                // 通知を出せない間は印を進めない（evaluateGated 参照）
+                val (kept, keptAlerts) = AlertEngine.evaluateGated(st, toggles, now, canPostAlert) { ns, a ->
+                    NotifyGroup.shouldNotify(ns, a.category, muted)
+                }
                 for (a in keptAlerts) {
-                    // 判定は済ませ（到達済みの印は進む）、オフのグループは鳴らす手前で落とす（v1.36）
-                    if (!NotifyGroup.shouldNotify(kept, a.category, muted)) continue
                     // 割安の加点があれば通知文に1行添える（v1.37。割安専用の通知は作らない）
                     pending.add(NotificationHelper.AlertItem(a.category, a.title, a.message + ValueFlag.noteLine(kept), st.ticker))
                 }
@@ -211,11 +219,13 @@ class EtfRepository(private val context: Context) {
             s = refreshSellSignal(s, now)
 
             // 7日超の古い価格ではライン到達判定をしない（evaluateの入口で鮮度ガード）
-            val (newState, alerts) = AlertEngine.evaluate(s, toggles, now)
+            // オフのグループは鳴らす手前で落とす（守りの通知は NotifyGroup が必ず通す）。
+            // 通知を出せない間は印を進めない（evaluateGated 参照）
+            val (newState, alerts) = AlertEngine.evaluateGated(s, toggles, now, canPostAlert) { ns, a ->
+                NotifyGroup.shouldNotify(ns, a.category, muted)
+            }
             s = newState
             for (a in alerts) {
-                // オフのグループは鳴らす手前で落とす（守りの通知は NotifyGroup が必ず通す）
-                if (!NotifyGroup.shouldNotify(s, a.category, muted)) continue
                 // ティッカーを添える＝1件通知をタップしたとき詳細画面へ直行できる（F2）
                 // 割安の加点があれば通知文に1行添える（v1.37。割安専用の通知は作らない）
                 pending.add(NotificationHelper.AlertItem(a.category, a.title, a.message + ValueFlag.noteLine(s), s.ticker))
@@ -653,12 +663,15 @@ class EtfRepository(private val context: Context) {
         val last = prefs.getLong(Settings.KEY_HEALTH_NOTIFIED_AT, 0L)
         if (last > 0L && now - last < HEALTH_NOTIFY_INTERVAL_MS) return   // 週1回ガード
         val message = HealthCheck.message(report) ?: return
-        prefs.edit().putLong(Settings.KEY_HEALTH_NOTIFIED_AT, now).apply()
-        NotificationHelper.sendHealthWarning(
+        // 出せたときだけ「鳴らした」印を書く（出せないのに書くと、通知を戻しても7日黙る）。
+        // 通知OFFの間は毎回ここまで来るが、判定は計算だけ（通信なし）で履歴にも残さない。
+        // 抜けは続いている状態の知らせなので、通知を戻した次の回に鳴ってよい（古い出来事にはならない）。
+        val posted = NotificationHelper.sendHealthWarning(
             context,
             "⚙ 監視設定に抜けがあります（${report.total}件）",
             message
         )
+        if (posted) prefs.edit().putLong(Settings.KEY_HEALTH_NOTIFIED_AT, now).apply()
     }
 
     /**
