@@ -241,12 +241,20 @@ class EtfRepository(private val context: Context) {
         if (jpOkCount > 0 && jpPlan.isClosingRun) data.jpClosingFetchedOn = jpPlan.sessionKey
         if (usOkCount > 0 && usPlan.isClosingRun) data.usClosingFetchedOn = usPlan.sessionKey
 
-        // ためたアラートをまとめて送信（2件以上は1件のまとめ通知に集約）
-        NotificationHelper.sendAlerts(context, pending)
+        // この回の価格取得の成否（判定は MorningSummary.fetchSucceeded の1か所。ログ・生存の印・沈黙の時計が共有）
+        val fetchOk = MorningSummary.fetchSucceeded(attemptCount, fetchOkCount)
+
+        // ためたアラートをまとめて送信（2件以上は1件のまとめ通知に集約）。
+        // ニュース警告など価格に依らない知らせも混ざるので、価格を1件も取れなかった回は沈黙の時計を進めない（v1.45）
+        NotificationHelper.sendAlerts(context, pending,
+            record = MorningSummary.mayRecordAlive(attemptCount, fetchOkCount))
 
         // 3) 毎朝サマリ
+        // 価格が1件も取れなかった朝もサマリは送るが、沈黙の時計は進めない（v1.45・横断点検 6-2）。
+        // 進めると、取得が止まったままでもアプリ内の沈黙の見張りが「毎朝鳴っている」とみなして黙る
         if (type == UpdateType.MORNING_SUMMARY && Settings.notifyMorning(context)) {
-            sendMorningSummary(data)
+            sendMorningSummary(data, fetchOk = fetchOk,
+                recordAlive = MorningSummary.mayRecordAlive(attemptCount, fetchOkCount))
         }
 
         // 4) 監視設定の健全性チェック（週1回まで通知。バナーは設定画面が同じ判定で常時表示）
@@ -255,8 +263,7 @@ class EtfRepository(private val context: Context) {
         // 5) ログ記録＋保存
         // 取りに行ったのに1件も取れなかったら「失敗」として記録する
         // （成功と偽ると、更新ログから取得経路の故障に気づけないため）。
-        // 全銘柄が閉場中スキップだった回（attemptCount=0）は失敗ではない。
-        val fetchOk = attemptCount == 0 || fetchOkCount > 0
+        // 全銘柄が閉場中スキップだった回（attemptCount=0）は失敗ではない（fetchOk は上で決めた値）。
         val logMessage = buildList {
             if (!fetchOk) add("価格取得0件（試行${attemptCount}銘柄すべて失敗）")
             if (skipCount > 0) add("閉場中スキップ${skipCount}銘柄")
@@ -558,7 +565,9 @@ class EtfRepository(private val context: Context) {
                         "\nイベント急落型として検知。候補であり推奨ではありません（急落優良タブ参照）"
                 NotificationHelper.sendAlert(
                     context, "急落優良",
-                    "急落優良に新規 ${newRtx.size}件", body
+                    "急落優良に新規 ${newRtx.size}件", body,
+                    // Notion の内容だけで出す知らせ＝価格を取れている証拠ではないので沈黙の時計を進めない（v1.45）
+                    record = false
                 )
             }
 
@@ -585,7 +594,8 @@ class EtfRepository(private val context: Context) {
                 }
                 NotificationHelper.sendAlert(
                     context, "つるはし",
-                    "⛏ つるはしに新規 ${newPickaxe.size}件", body
+                    "⛏ つるはしに新規 ${newPickaxe.size}件", body,
+                    record = false   // Notion 由来（上の急落優良と同じ理由・v1.45）
                 )
             }
 
@@ -604,7 +614,8 @@ class EtfRepository(private val context: Context) {
                         "\nテーマ過熱×出遅れを検知。候補であり買い推奨ではありません（詳細はカードのメモ参照）"
                 NotificationHelper.sendAlert(
                     context, "つるはし",
-                    "⛏ 出遅れ候補が点灯 ${newLagging.size}件", body
+                    "⛏ 出遅れ候補が点灯 ${newLagging.size}件", body,
+                    record = false   // Notion 由来（上の急落優良と同じ理由・v1.45）
                 )
             }
         }
@@ -681,7 +692,9 @@ class EtfRepository(private val context: Context) {
      * 全銘柄を流し込む旧方式は、監視が約190銘柄になったことで通知の5,120字上限に切られ、
      * ティッカーが若い先頭しか読めなくなっていた（v1.23で要約形式へ変更）。
      */
-    private fun sendMorningSummary(data: AppData) {
+    // fetchOk: 今朝の価格取得の成否（失敗なら本文の先頭に警告の1行）
+    // recordAlive: 出したことで沈黙の時計を進めてよいか（取れなかった朝は false）
+    private fun sendMorningSummary(data: AppData, fetchOk: Boolean, recordAlive: Boolean) {
         // 通知オフのグループの銘柄（保有中は除く）はサマリからも外す（v1.36）。
         // ただし消したことを忘れないよう「通知オフ中 N銘柄」を最後に1行だけ残す（戻し忘れ対策）。
         val muted = Settings.mutedGroups(context)
@@ -693,11 +706,15 @@ class EtfRepository(private val context: Context) {
         val summary = MorningSummary.build(shown, System.currentTimeMillis())
         if (summary == null) {
             // 全部オフ（かつ保有0件）でも、戻し忘れに気づけるよう「オフ中」の1行だけは毎朝送る
-            silentLine?.let { NotificationHelper.sendMorningSummary(context, "☀ 朝サマリ（全グループ通知オフ中）", it) }
+            silentLine?.let {
+                NotificationHelper.sendMorningSummary(context, "☀ 朝サマリ（全グループ通知オフ中）",
+                    MorningSummary.withFetchNote(it, fetchOk), recordAlive)
+            }
             return
         }
         val body = if (silentLine == null) summary.body else summary.body + "\n" + silentLine
-        NotificationHelper.sendMorningSummary(context, summary.title, body)
+        NotificationHelper.sendMorningSummary(context, summary.title,
+            MorningSummary.withFetchNote(body, fetchOk), recordAlive)
     }
 
     // 更新ログを追記（直近50件だけ残す）

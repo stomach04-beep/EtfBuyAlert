@@ -26,6 +26,29 @@ object MorningSummary {
     /** 組み立て結果（タイトルと本文） */
     data class Summary(val title: String, val body: String)
 
+    /** 価格が1件も取れなかった朝に本文の先頭へ足す1行（v1.45） */
+    const val FETCH_FAILED_LINE = "⚠ 今朝は価格を1件も取得できませんでした（下の値は前回までのもの）"
+
+    /**
+     * この回の価格取得を「成功」とみなすか（v1.45・横断点検 6-2）。
+     * 取りに行った銘柄が0（全部が閉場中で見送り）の回は失敗ではない。
+     * 取りに行って1件も取れなかった回だけ失敗。更新ログ・生存の印・沈黙の時計が同じこの判定を見る。
+     */
+    fun fetchSucceeded(attemptCount: Int, fetchOkCount: Int): Boolean =
+        attemptCount == 0 || fetchOkCount > 0
+
+    /**
+     * 朝サマリを出したことで「最後に鳴った日」（沈黙の時計）を進めてよいか。
+     * v1.44 までは価格が取れなくても毎朝サマリが出て時計が進み、アプリ内の沈黙の見張りが黙っていた。
+     * 取れなかった朝もサマリ自体は送る（前回の値と警告の1行は役に立つ）が、時計は進めない。
+     */
+    fun mayRecordAlive(attemptCount: Int, fetchOkCount: Int): Boolean =
+        fetchSucceeded(attemptCount, fetchOkCount)
+
+    /** 取れなかった朝は本文の先頭に警告の1行を足す */
+    fun withFetchNote(body: String, fetchOk: Boolean): String =
+        if (fetchOk) body else FETCH_FAILED_LINE + "\n" + body
+
     /**
      * サマリを組み立てる。監視0件なら null（通知しない）。
      * @param now 判定時刻。鮮度ガード（7日超の古い価格を除外）に使う
