@@ -8,6 +8,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 // Notionの「投資ウォッチリスト」DBから、アプリ監視=ON の銘柄と買い時ラインを取得する。
@@ -123,7 +126,7 @@ object NotionClient {
                         val text = resp.body?.string() ?: ""
                         if (!resp.isSuccessful) {
                             // 401/403/404はトークン・DB共有設定の問題なのでリトライ無意味→即返す
-                            val msg = friendlyError(resp.code, text)
+                            val msg = friendlyError(resp.code)
                             Log.w(TAG, "Notion失敗 HTTP ${resp.code}: $text")
                             if (resp.code == 401 || resp.code == 403 || resp.code == 404) {
                                 return SyncResult(false, emptyList(), msg)
@@ -134,8 +137,9 @@ object NotionClient {
                         }
                     }
                 } catch (e: Exception) {
-                    lastError = e.message
-                    Log.w(TAG, "Notion通信失敗(${attempt + 1}/3): ${e.message}")
+                    // 画面には日本語の固定文だけ。生の例外の文は記録にだけ残す（H1）
+                    lastError = failureText(e)
+                    Log.w(TAG, "Notion通信失敗(${attempt + 1}/3): ${e.javaClass.simpleName} ${e.message}")
                 }
                 if (pageRoot != null) break
                 try { Thread.sleep(800L * (attempt + 1)) } catch (_: InterruptedException) {}
@@ -143,7 +147,7 @@ object NotionClient {
 
             // 3回とも失敗 → 部分結果は返さず失敗にする（途中ページ欠落で銘柄が消えるのを防ぐ）
             val root = pageRoot
-                ?: return SyncResult(false, emptyList(), "Notionに接続できません: ${lastError ?: "不明なエラー"}")
+                ?: return SyncResult(false, emptyList(), lastError ?: FAILURE_FALLBACK)  // 文はすでに日本語の完成形（前置きを足さない）
 
             // 1行でも読めなかったら、その回は失敗にする（v1.41）。
             //   途中までの結果を成功として返すと、読めなかった銘柄が同期で監視から外れ、
@@ -296,10 +300,28 @@ object NotionClient {
         return false
     }
 
-    private fun friendlyError(code: Int, body: String): String = when (code) {
+    // ===== 失敗理由を画面用の日本語にする（v1.44・APP_RULES.md H1） =====
+    // 例外の文（e.message）やエラー番号は画面に出さず、記録（Log.w）にだけ残す。
+    // 以前は例外の英語の文や「HTTP 500」がそのまま監視タブのバナーに出ていた。
+    // どちらも純粋な関数（入力→文だけ・Log を呼ばない）にして単体試験で固定する（NotionFailureTextTest）
+
+    /** どの型にも当てはまらない失敗の固定文（英語・番号を含めない） */
+    internal const val FAILURE_FALLBACK = "Notion から読めませんでした（時間をおいて自動でやり直します）"
+
+    /** HTTP の失敗を画面の文に。401/403/404 は設定で直せるので従来の案内のまま、それ以外は固定文 */
+    internal fun friendlyError(code: Int): String = when (code) {
         401 -> "Notionトークンが無効です（設定を確認してください）"
         403, 404 -> "DBにアクセスできません。Notionでこのインテグレーションを\n「投資ウォッチリスト」に接続してください"
-        else -> "Notionエラー HTTP $code"
+        else -> FAILURE_FALLBACK
+    }
+
+    /** 通信の例外を画面の文に。よくある型だけ言い分け、知らない型は固定文（e.message は使わない） */
+    internal fun failureText(e: Throwable): String = when (e) {
+        is UnknownHostException, is ConnectException ->
+            "Notion につながりません（通信できるようになったら自動でやり直します）"
+        is SocketTimeoutException ->
+            "Notion の返事が時間切れになりました（時間をおいて自動でやり直します）"
+        else -> FAILURE_FALLBACK
     }
 
     // 1ページぶんの読み取り結果。failedRows＝例外で読めなかった行の数（v1.41）

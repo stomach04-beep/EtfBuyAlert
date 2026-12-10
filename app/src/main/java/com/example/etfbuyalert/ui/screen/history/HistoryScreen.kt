@@ -17,11 +17,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.data.model.NotificationLog
 import com.example.etfbuyalert.ui.kit.TabInfoBar
+import com.example.etfbuyalert.ui.rememberConsumeHorizontalOverscroll
 
 // ===== 通知の種類ごとの仕分け定義 =====
 // 履歴に入る category 文字列（NotificationHelper / AlertEngine / EtfRepository が書く値）を
@@ -111,6 +113,8 @@ fun HistoryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            // 端まで送った余りで隣のタブ（監視）へ移らないよう、横の余りを受け止める（v1.44）
+                            .nestedScroll(rememberConsumeHorizontalOverscroll())
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)

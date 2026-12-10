@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.ui.changeColor
+import com.example.etfbuyalert.ui.rememberConsumeHorizontalOverscroll
 import com.example.etfbuyalert.ui.kit.AppSnackbarHost
 import com.example.etfbuyalert.ui.kit.ChangeMark
 import com.example.etfbuyalert.ui.kit.Fmt
@@ -379,7 +381,10 @@ private fun FiredMethodFilterRow(
     // 方式が1種類しかない日は絞り込む意味が無いので行ごと隠す
     if (shown.size <= 2) return
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        // 端まで送った余りで隣のタブへ移らないよう、横の余りをここで受け止める（v1.44）
+        modifier = Modifier.fillMaxWidth()
+            .nestedScroll(rememberConsumeHorizontalOverscroll())
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         shown.forEach { f ->
@@ -407,7 +412,10 @@ private fun WatchTabSelector(
     // 保存されているキーがタブ一覧に無い場合（旧設定・廃止した「すべて」など）は先頭タブを選択扱いにする
     val selectedIndex = TABS.indexOfFirst { it.key == selected }.let { if (it >= 0) it else 0 }
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        // 端まで送った余りで隣のタブへ移らないよう、横の余りをここで受け止める（v1.44）
+        modifier = Modifier.fillMaxWidth()
+            .nestedScroll(rememberConsumeHorizontalOverscroll())
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         TABS.forEachIndexed { i, tab ->
