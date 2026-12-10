@@ -74,20 +74,23 @@ object NotificationHelper {
     }
 
     // 買い時/損切り/順張りアラートを1件送信
-    fun sendAlert(context: Context, category: String, title: String, message: String) {
+    // record: 沈黙の時計（最後に鳴った日）を進めるか。Notion の内容だけで出す知らせ
+    // （急落優良・つるはし・出遅れ）は価格を取れている証拠にならないので false で呼ぶ（v1.45）
+    fun sendAlert(context: Context, category: String, title: String, message: String, record: Boolean = true) {
         // 直前に同じ内容を出していたら鳴らさない（重複通知の保険）
         if (isRecentDuplicate(context, category, title, message)) return
         // ticker+category で安定した通知ID（銘柄ごと・種別ごとに別通知）
         val notifyId = 10000 + abs((title + category).hashCode() % 80000)
         notifyNow(context, CHANNEL_ALERT, title, message, notifyId, category,
-            NotificationCompat.PRIORITY_HIGH)
+            NotificationCompat.PRIORITY_HIGH, record = record)
     }
 
     // 複数アラートをまとめて送信。
     // 1つの価格チェックで複数銘柄が同時にライン到達すると通知が何件も飛んでくるため、
     // 2件以上なら「まとめ通知1件」に集約する（1件だけなら従来どおり個別通知）。
     // 履歴タブでは銘柄別に見たいので、履歴には各件を個別に残す。
-    fun sendAlerts(context: Context, alerts: List<AlertItem>) {
+    // record: 沈黙の時計を進めるか（その回に価格を1件も取れなかったら false・v1.45）
+    fun sendAlerts(context: Context, alerts: List<AlertItem>, record: Boolean = true) {
         // 直前に同じ内容を出したものは落とす（重複通知の保険。isRecentDuplicate参照）
         val items = alerts.filterNot { isRecentDuplicate(context, it.category, it.title, it.message) }
         if (items.isEmpty()) return
@@ -101,7 +104,7 @@ object NotificationHelper {
             val it = items[0]
             val notifyId = 10000 + abs((it.title + it.category).hashCode() % 80000)
             postNotification(context, CHANNEL_ALERT, it.title, it.message, notifyId,
-                NotificationCompat.PRIORITY_HIGH, ticker = it.ticker)
+                NotificationCompat.PRIORITY_HIGH, record = record, ticker = it.ticker)
             return
         }
 
@@ -115,15 +118,16 @@ object NotificationHelper {
         // 割安の加点がある項目には「💹割安」を添える（v1.37。本文の加点の行は ValueFlag.noteLine が作る）
         val body = sorted.joinToString("\n") { "・${it.title}" + com.example.etfbuyalert.domain.ValueFlag.bundleMark(it.message) }
         postNotification(context, CHANNEL_ALERT, title, body, BUNDLE_ID,
-            NotificationCompat.PRIORITY_HIGH)
+            NotificationCompat.PRIORITY_HIGH, record = record)
     }
 
     // 毎朝サマリを送信
-    fun sendMorningSummary(context: Context, title: String, message: String) {
+    // recordAlive=false：価格が1件も取れなかった朝。サマリは出すが沈黙の時計は進めない（v1.45）
+    fun sendMorningSummary(context: Context, title: String, message: String, recordAlive: Boolean = true) {
         // 同じサマリを短時間に二度出さない（重複通知の保険）
         if (isRecentDuplicate(context, "朝サマリ", title, message)) return
         notifyNow(context, CHANNEL_SUMMARY, title, message, 7001, "朝サマリ",
-            NotificationCompat.PRIORITY_DEFAULT)
+            NotificationCompat.PRIORITY_DEFAULT, record = recordAlive)
     }
 
     // テスト通知（設定画面から）
@@ -136,10 +140,10 @@ object NotificationHelper {
     // 通知発行の共通処理（履歴追記 + notify）
     private fun notifyNow(
         context: Context, channel: String, title: String, message: String,
-        notifyId: Int, category: String, priority: Int
+        notifyId: Int, category: String, priority: Int, record: Boolean = true
     ) {
         appendHistory(context, category, title, message)
-        postNotification(context, channel, title, message, notifyId, priority)
+        postNotification(context, channel, title, message, notifyId, priority, record = record)
     }
 
     /**
