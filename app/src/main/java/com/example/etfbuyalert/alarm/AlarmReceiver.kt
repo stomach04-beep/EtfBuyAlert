@@ -3,14 +3,15 @@ package com.example.etfbuyalert.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.work.*
 import com.example.etfbuyalert.data.repository.UpdateType
 import com.example.etfbuyalert.worker.DataUpdateWorker
 
 /**
  * AlarmManager から発火されるレシーバー。
- * OneTimeWorkRequest で DataUpdateWorker を即時実行し、
- * 次回のアラームを再スケジュールする。
+ * 先に次回のアラームを再スケジュールしてから、
+ * OneTimeWorkRequest で DataUpdateWorker を即時実行する（v1.44 で順番を入れ替えた）。
  */
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -22,6 +23,25 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val updateTypeStr = intent.getStringExtra(EXTRA_UPDATE_TYPE) ?: return
         val requestCode = intent.getIntExtra(EXTRA_REQUEST_CODE, -1)
+
+        // 次回のアラームを先に張る（自己連鎖。これを忘れると1回で止まる）。v1.44：以前は仕事の登録の後に
+        // 張っていたため、登録で例外が出ると次回が張られず連鎖が切れた。予約は同じ requestCode＋
+        // FLAG_UPDATE_CURRENT で置き換わるので、先に張っても二重にはならない（呼ぶのはここ1回だけ）
+        //  - 朝サマリ: 翌日の同時刻
+        //  - 価格チェック: 設定間隔の次の区切り（毎時0分など）
+        try {
+            if (updateTypeStr == UpdateType.PRICE_CHECK.name) {
+                AlarmScheduler.schedulePriceAlarm(context)
+            } else {
+                val schedule = AlarmScheduler.findSchedule(context, requestCode)
+                if (schedule != null) {
+                    AlarmScheduler.scheduleNext(context, schedule)
+                }
+            }
+        } catch (e: Exception) {
+            // 予約で失敗しても今回の取得は走らせる（保険の PeriodicWork と CatchUpHelper が後で拾う）
+            Log.e("AlarmReceiver", "次回アラームの予約に失敗: ${e.javaClass.simpleName} ${e.message}")
+        }
 
         // OneTimeWork でデータ取得を実行。
         //
@@ -46,17 +66,5 @@ class AlarmReceiver : BroadcastReceiver() {
             ExistingWorkPolicy.KEEP,
             workRequest
         )
-
-        // 次回のアラームを再スケジュール（自己連鎖。これを忘れると1回で止まる）
-        //  - 朝サマリ: 翌日の同時刻
-        //  - 価格チェック: 設定間隔の次の区切り（毎時0分など）
-        if (updateTypeStr == UpdateType.PRICE_CHECK.name) {
-            AlarmScheduler.schedulePriceAlarm(context)
-        } else {
-            val schedule = AlarmScheduler.findSchedule(context, requestCode)
-            if (schedule != null) {
-                AlarmScheduler.scheduleNext(context, schedule)
-            }
-        }
     }
 }
