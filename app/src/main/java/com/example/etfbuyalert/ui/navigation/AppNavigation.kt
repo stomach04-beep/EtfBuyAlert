@@ -24,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import com.example.etfbuyalert.ui.kit.ScreenHeader
 import com.example.etfbuyalert.ui.kit.ScreenTabs
 import com.example.etfbuyalert.ui.kit.KeepTabOnReorder
+import com.example.etfbuyalert.ui.kit.TabOrderLongPress
 import com.example.etfbuyalert.ui.kit.rememberTabOrder
 import com.example.etfbuyalert.ui.screen.detail.EtfDetailScreen
 import com.example.etfbuyalert.ui.screen.history.HistoryScreen
@@ -123,8 +124,11 @@ fun AppNavigation(
                                 navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                             })
                         }
-                        ScreenTabs(order.map { MAIN_TABS[it] }, pager.currentPage, transparent = true) { i ->
-                            scope.launch { pager.animateScrollToPage(i) }
+                        // 長押ししてそのまま左右に動かすと並び替わる（共通部品 TabOrder・APP_RULES A9）
+                        TabOrderLongPress("main", MAIN_TABS) {
+                            ScreenTabs(order.map { MAIN_TABS[it] }, pager.currentPage, transparent = true) { i ->
+                                scope.launch { pager.animateScrollToPage(i) }
+                            }
                         }
                     }
                     // 監視・履歴の中に横に引く操作は無い（チップの列は内側が先に動く）ので、横スワイプでもタブを移れる
