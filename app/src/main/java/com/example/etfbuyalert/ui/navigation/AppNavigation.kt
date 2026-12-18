@@ -23,6 +23,9 @@ import com.example.etfbuyalert.ui.kit.HeaderBackdrop
 import androidx.compose.ui.res.painterResource
 import com.example.etfbuyalert.ui.kit.ScreenHeader
 import com.example.etfbuyalert.ui.kit.ScreenTabs
+import com.example.etfbuyalert.ui.kit.KeepTabOnReorder
+import com.example.etfbuyalert.ui.kit.TabOrderLongPress
+import com.example.etfbuyalert.ui.kit.rememberTabOrder
 import com.example.etfbuyalert.ui.screen.detail.EtfDetailScreen
 import com.example.etfbuyalert.ui.screen.history.HistoryScreen
 import com.example.etfbuyalert.ui.screen.settings.SettingsScreen
@@ -33,8 +36,10 @@ import kotlinx.coroutines.launch
  * 主画面の横タブの名前（タブ名の一覧はここ1か所）。
  * 2026-10-25 APP_RULES.md A2・A4・A5：下タブ（監視／履歴／設定）をやめ、見出しのすぐ下の横タブ2枚にした。
  * 設定はタブにせず見出し右の歯車から開く1段深い画面（route "settings"）。
+ * 2026-12-13 v1.46：並び順は設定画面で入れ替えられる（APP_RULES.md A9）。ここは既定の並びで、
+ * 名前は並び順の保存の目印も兼ねる（設定画面からも参照するので private を外した）
  */
-private val MAIN_TABS = listOf("監視", "履歴")
+val MAIN_TABS = listOf("監視", "履歴")
 
 /** 画面の行き先（主画面＝横タブ2枚、詳細、設定） */
 private const val ROUTE_MAIN = "main"
@@ -84,6 +89,10 @@ fun AppNavigation(
     // 横タブのページ位置（2026-10-25 APP_RULES.md A2）。NavHost の外で持つので、
     // 詳細・設定から戻っても直前のタブのまま
     val pager = rememberPagerState(pageCount = { MAIN_TABS.size })
+    // 利用者が決めたタブの並び（表示の位置 → 元の番号）。設定画面で並べ替えても開いていたタブのままにする。
+    // 設定を開いている間も消えない NavHost の外に置く（中に置くと戻ったとき別のタブが出る）
+    val order = rememberTabOrder("main", MAIN_TABS)
+    KeepTabOnReorder(pager, order)
 
     // 2026-10-25 APP_RULES.md A7：上下のシステムのバーの余白はこの Scaffold で1回だけ入れる。
     // 中の画面は ScreenHeader（自分では余白を足さない）なので、consumeWindowInsets で二重に足さないようにする
@@ -115,13 +124,21 @@ fun AppNavigation(
                                 navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
                             })
                         }
-                        ScreenTabs(MAIN_TABS, pager.currentPage, transparent = true) { i ->
-                            scope.launch { pager.animateScrollToPage(i) }
+                        // 長押ししてそのまま左右に動かすと並び替わる（共通部品 TabOrder・APP_RULES A9）
+                        TabOrderLongPress("main", MAIN_TABS) {
+                            ScreenTabs(order.map { MAIN_TABS[it] }, pager.currentPage, transparent = true) { i ->
+                                scope.launch { pager.animateScrollToPage(i) }
+                            }
                         }
                     }
                     // 監視・履歴の中に横に引く操作は無い（チップの列は内側が先に動く）ので、横スワイプでもタブを移れる
-                    HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
-                        when (page) {
+                    // 中身は元の番号で振り分ける。key を元の番号にして、並べ替えても各タブの状態を取り違えない
+                    HorizontalPager(
+                        state = pager,
+                        modifier = Modifier.weight(1f),
+                        key = { order[it] },
+                    ) { page ->
+                        when (order[page]) {
                             0 -> WatchListScreen(
                                 etfStates = etfStates,
                                 isLoading = isLoading,

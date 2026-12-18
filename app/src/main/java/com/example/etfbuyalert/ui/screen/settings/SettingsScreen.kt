@@ -33,6 +33,8 @@ import com.example.etfbuyalert.domain.HealthCheck
 import com.example.etfbuyalert.domain.NotifyGroup
 import com.example.etfbuyalert.ui.kit.ScreenHeader
 import com.example.etfbuyalert.ui.kit.SwipeToConfirm
+import com.example.etfbuyalert.ui.kit.TabOrderCard
+import com.example.etfbuyalert.ui.navigation.MAIN_TABS
 import com.example.etfbuyalert.ui.theme.ThemePrefs
 
 // 設定画面（2026-10-25 APP_RULES.md A5：タブから外し、主画面の見出し右の歯車から開く）
@@ -212,6 +214,9 @@ fun SettingsScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) { Text("監視データ・通知履歴を全消去") }
             }
+
+            // ===== 主画面の横タブの並び順（2026-12-13 v1.46・APP_RULES.md A9）=====
+            TabOrderCard("main", MAIN_TABS)
 
             Spacer(Modifier.height(24.dp))
         }
