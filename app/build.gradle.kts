@@ -1,4 +1,6 @@
-﻿plugins {
+import java.time.Duration
+
+plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
@@ -102,3 +104,30 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
+// ---- PC の画面試験の土台（AndroidStudioProjects の pc_screen_setup.py が入れた。スマホに入る物は変わらない） ----
+android {
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // この PC は空きメモリが少ないので上限を決める。固まったときは10分で打ち切る
+                it.maxHeapSize = "1024m"
+                it.maxParallelForks = 1
+                // スマホと同じ字体で描く（字体は phone_font.py が作る）
+                val phoneFonts = File(System.getProperty("user.home"), ".pc-screen-fonts")
+                if (File(phoneFonts, "fonts").isDirectory) it.classpath = files(phoneFonts) + it.classpath
+                it.timeout.set(Duration.ofMinutes(10))
+                // 試験で本当に動いた部品の記録。変えた画面が試験に入っているかを quiet_install.py が見る
+                it.jvmArgs("-Xlog:class+load=info:file=build/pc-classes.log")
+            }
+        }
+    }
+}
+
+dependencies {
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.work:work-testing:2.10.0")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test.espresso:espresso-core:3.7.0")
+}
