@@ -30,11 +30,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.ui.NoBreak
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.ui.changeColor
 import com.example.etfbuyalert.ui.rememberConsumeHorizontalOverscroll
@@ -514,6 +518,7 @@ private fun EmptyState() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EtfCard(
     st: EtfState,
@@ -533,8 +538,12 @@ private fun EtfCard(
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // v1.48：札が入りきらないときは次の行へ送る（1行の Row だと文字1.15倍で「出遅れ」が「…」だけになった）
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         // 日本株は .T を落として4桁コードで見せる（内部は正規形のまま＝Symbol参照）
                         Text(
                             Symbol.display(st.ticker),
@@ -546,35 +555,14 @@ private fun EtfCard(
                         )
                         // 種別チップは「発火中」タブでのみ表示（市場タブでは絞り込み済みで冗長）
                         if (showKind) {
-                            Spacer(Modifier.width(6.dp))
                             KindChip(AssetKind.of(st))
                         }
                         // つるはし出遅れ候補のバッジ（pickaxe-radarの検知。候補提示であり買い推奨ではない）。
                         // 良し悪しではなく「知らせ」なので情報の札（直書きの橙をやめた）
                         if (st.lineMethod == AssetKind.METHOD_PICKAXE && st.pickaxeLagging) {
-                            Spacer(Modifier.width(6.dp))
                             ToneChip("出遅れ", Tone.INFO)
                         }
                     }
-                    // 2段目＝通知グループの札＋銘柄名（v1.36）。札をティッカーの段に置くと
-                    // 「5文字ティッカー＋種別＋出遅れ＋グループ」で右端が黙って切れる（APP_RULES 3-b G3）ので、
-                    // 名前の段の先頭に置き、名前のほうを weight で縮める。
-                    // 判定は NotifyGroup.of が単一の真実の源。良し悪しではない分類なので色の無い札
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Notionで手入力した長い名前でも段を壊さないよう8文字で切る
-                        ToneChip(NotifyGroup.of(st).take(8), Tone.NORMAL)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            st.name,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    // v1.40：ゾーンが前回から変わった印は名前の下に置く（右の札の列に入れると長い一言が名前を押し縮める）
-                    ChangeMark(zoneNote)
                 }
                 ZoneBadge(zone)
                 // ブックマークの切替（押すと即保存され、★タブの対象になる）。押す場所は既定の48dp
@@ -588,6 +576,30 @@ private fun EtfCard(
                     )
                 }
             }
+                    Spacer(Modifier.height(4.dp))
+                    // 2段目＝通知グループの札＋銘柄名（v1.36）。札をティッカーの段に置くと
+                    // 「5文字ティッカー＋種別＋出遅れ＋グループ」で右端が黙って切れる（APP_RULES 3-b G3）ので、
+                    // 名前の段の先頭に置く。
+                    // v1.48：この段をカードの幅いっぱいに使う（右のゾーンの札と★の横に置くと、名前が数文字まで縮んだ）。
+                    // 名前が札の横に入らなければ、丸ごと次の行へ送る
+                    // 判定は NotifyGroup.of が単一の真実の源。良し悪しではない分類なので色の無い札
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // Notionで手入力した長い名前でも段を壊さないよう8文字で切る
+                        ToneChip(NotifyGroup.of(st).take(8), Tone.NORMAL)
+                        Text(
+                            st.name,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                    // v1.40：ゾーンが前回から変わった印は名前の下に置く（右の札の列に入れると長い一言が名前を押し縮める）
+                    ChangeMark(zoneNote)
             Spacer(Modifier.height(6.dp))
             // 鮮度ガード：7日超の古い価格は表示しない（判定・文言は domain.Freshness が単一の真実の源）
             val priceInvalid = Freshness.isInvalid(st.asOf)
@@ -601,13 +613,13 @@ private fun EtfCard(
                     if (gap != null) {
                         // 下回った＝買いの合図なので primary 1色（緑は「完了・良好」専用）
                         Text(
-                            if (gap <= 0) "押し目を ${Fmt.num(-gap, 1)}% 下回り"
-                            else "押し目まで ${Fmt.num(gap, 1)}%",
+                            NoBreak.numbers(if (gap <= 0) "押し目を ${Fmt.num(-gap, 1)}% ${NoBreak.keep("下回り")}"
+                            else "押し目まで ${Fmt.num(gap, 1)}%"),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (gap <= 0) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,   // v1.48：文字を大きくしていると1行に入らず「下…」と切れた
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -654,8 +666,8 @@ private fun EtfCard(
                     if (valueChip != null) {
                         ToneChip(valueChip, if (ValueFlag.isCaution(st)) Tone.NORMAL else Tone.INFO)
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (!priceInvalid) PriceSubLine(st)
+                    // v1.48：残りの幅の中で右寄せ。入りきらない印（場中）は次の行へ送る
+                    if (!priceInvalid) PriceSubLine(st, Modifier.weight(1f).padding(start = 6.dp))
                 }
             }
             // 週足RSI（「RSI利確監視」=ONの銘柄のみ。閾値はAlertEngineが単一の真実の源）
@@ -683,7 +695,7 @@ private fun EtfCard(
                 Spacer(Modifier.height(4.dp))
                 val fired = st.sellTrailFired || st.sellMa50Fired
                 val sellText = when {
-                    st.sellTrailFired -> String.format("🟠 売り時点灯：高値から%.1f%%下落（-15%%ルール）", -(st.sellDropPct ?: 0.0))
+                    st.sellTrailFired -> String.format("🟠 売り時点灯：高値から%.1f%%下落", -(st.sellDropPct ?: 0.0)) + NoBreak.keep("（-15%ルール）")
                     st.sellMa50Fired -> "🟠 売り時点灯：50日線割れ"
                     else -> String.format("売り監視中（高値から%.1f%%）", -(st.sellDropPct ?: 0.0))
                 }
@@ -704,7 +716,7 @@ private fun EtfCard(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = Sem.fg(Tone.WARN),   // 直書きの橙→警戒の色（2026-10-23 表示の決まり UiKit）
-                    maxLines = 3,
+                    maxLines = 5,   // v1.48：3行だと文字を大きくしたとき材料の後ろが読めない（全文はここにしか出ない）
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -775,8 +787,9 @@ private fun SignalChip(text: String, filled: Boolean) {
 
 // 価格の下の補足1行（12sp）：古い値の注記・前日比・場中の印。
 // 前日比は ▲▼ の記号と色（2026-10-25 APP_RULES.md B3：＋＝赤・−＝青。色は changeColor の1か所で決める）
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PriceSubLine(st: EtfState) {
+private fun PriceSubLine(st: EtfState, modifier: Modifier = Modifier) {
     // 3日超は「（◯日前の値）」を添えて、最新値と誤解させない（文言は Freshness が単一定義）
     val staleNote = Freshness.staleSuffix(st.asOf)
     val prev = st.previousClose
@@ -788,10 +801,10 @@ private fun PriceSubLine(st: EtfState) {
         "前日比 " + if (it == 0.0) delta else "$delta%"
     }
     if (staleNote.isEmpty() && diffText == null && !st.isLive) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
         if (staleNote.isNotEmpty()) {
-            Text(staleNote, fontSize = 12.sp, color = Sem.fg(Tone.WARN), maxLines = 1, softWrap = false)
-            Spacer(Modifier.width(6.dp))
+            Text(staleNote, fontSize = 12.sp, color = Sem.fg(Tone.WARN), maxLines = 1, softWrap = false,
+                modifier = Modifier.align(Alignment.CenterVertically))
         }
         if (diffText != null && diff != null) {
             Text(
@@ -801,14 +814,14 @@ private fun PriceSubLine(st: EtfState) {
                 // ＋＝赤・−＝青（色は changeColor の1か所で決める）
                 color = changeColor(diff),
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
         }
         // 市場が開いている時間（isLive＝取引時間中）の印。英語の LIVE をやめ日本語に
         if (st.isLive) {
-            Spacer(Modifier.width(6.dp))
             Text("● 場中", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, softWrap = false)
+                maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.CenterVertically))
         }
     }
 }
@@ -829,10 +842,14 @@ private fun LineRow(ticker: String, label: String, line: Double?, price: Double?
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "$label$suffix",
+            // v1.48：「（未保有・参考）」は12spの小さい字にし、それでも入らなければかっこごと次の行へ送る
+            buildAnnotatedString {
+                append(label)
+                if (suffix.isNotEmpty()) withStyle(SpanStyle(fontSize = 12.sp)) { append(NoBreak.keep(suffix)) }
+            },
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
