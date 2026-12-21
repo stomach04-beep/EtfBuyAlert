@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.ui.readableOn
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.data.model.NotificationLog
 import com.example.etfbuyalert.ui.kit.TabInfoBar
@@ -178,12 +179,12 @@ private fun NotificationCard(log: NotificationLog) {
                 // 種類バッジ（色分け）。①②の別を残すため文言は元の category をそのまま出す
                 CategoryBadge(text = log.category, color = group.color)
                 Spacer(Modifier.width(8.dp))
-                Text(log.title, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    modifier = Modifier.weight(1f))
                 Text("${log.date} ${log.time}", fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(4.dp))
+            // v1.48：題名は札・日時の間に挟まず、幅いっぱいの行に置く（細い列に押し込まれて3〜4行に割れていた）
+            Text(log.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(log.message, fontSize = 13.sp)
         }
     }
@@ -197,7 +198,8 @@ private fun CategoryBadge(text: String, color: Color) {
             .background(color.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
-        Text(text, fontSize = 10.sp, color = color, fontWeight = FontWeight.Bold,
+        // v1.48：札の色は暗い配色向けの固定色なので、明るい地でも読める濃さへ寄せる（地の色は今までどおり）
+        Text(text, fontSize = 10.sp, color = readableOn(color, MaterialTheme.colorScheme.surfaceVariant, 0.22f), fontWeight = FontWeight.Bold,
             maxLines = 1, softWrap = false)
     }
 }

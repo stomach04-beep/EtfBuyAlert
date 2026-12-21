@@ -148,20 +148,21 @@ fun EtfDetailScreen(
                 // v1.40：なぞっている所の「日付　値」（なぞっていないときは使い方の一言）。
                 // 高さを固定して、表示が替わっても下のグラフが上下に動かないようにする
                 // （読み込み中・取得失敗でも24dpの行は残し、凡例より下が読み込みのたびに跳ねないようにする）
+                // v1.48：高さは文字の大きさに合わせて伸ばす（24dp固定だと文字1.15倍から下が欠けた）
                 Box(
-                    Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().height(with(LocalDensity.current) { 26.sp.toDp() }).padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     if (canDraw && chart != null) {
                         val i = scrub?.takeIf { it in chart.points.indices }
                         if (i == null) {
-                            Text("長押ししてから横になぞると値が出ます", fontSize = 12.sp,
+                            Text("長押ししてから横になぞると値が出ます", fontSize = 12.sp, lineHeight = 20.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         } else {
                             val pt = chart.points[i]
                             Text("${fmtDate(pt.t)}　${Money.format(state.ticker, pt.close)}",
-                                fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
                                 style = TextStyle.Default.num(), maxLines = 1)
                         }
                     }
@@ -244,8 +245,11 @@ private fun PriceChart(
 
         val leftPad = 0f
         val rightPad = CHART_RIGHT_PAD_PX   // 右側にライン値ラベルの余白
-        val topPad = 8f
-        val bottomPad = 22f  // 下に日付ラベル
+        // v1.48：グラフの中の文字は画面の文字の設定に合わせる（24px固定は約8spで小さすぎた）
+        val axisText = 10.sp.toPx()
+        // 最大値は上の線の上・最小値は下の線の下に置く（線の内側だと売買ラインの破線が文字に重なる）
+        val topPad = axisText + 8f
+        val bottomPad = axisText * 2.2f + 10f  // 下に最小値と日付の2行
         val w = size.width - leftPad - rightPad
         val h = size.height - topPad - bottomPad
 
@@ -265,7 +269,7 @@ private fun PriceChart(
             drawContext.canvas.nativeCanvas.apply {
                 val p = android.graphics.Paint().apply {
                     color = c.toArgb()
-                    textSize = 26f; isAntiAlias = true
+                    textSize = 11.sp.toPx(); isAntiAlias = true
                 }
                 drawText(label, leftPad + w + 6f, yy + 9f, p)
             }
@@ -290,11 +294,11 @@ private fun PriceChart(
         // 軸ラベル（最大・最小・日付）
         drawContext.canvas.nativeCanvas.apply {
             val tp = android.graphics.Paint().apply {
-                color = axisArgb; textSize = 24f; isAntiAlias = true
+                color = axisArgb; textSize = axisText; isAntiAlias = true
             }
             // Y軸ラベルも通貨対応（円建ては桁が大きいがそのまま表示）
-            drawText(Money.format(state.ticker, maxV), leftPad + 4f, topPad + 22f, tp)
-            drawText(Money.format(state.ticker, minV), leftPad + 4f, topPad + h - 6f, tp)
+            drawText(Money.format(state.ticker, maxV), leftPad + 4f, topPad - 6f, tp)
+            drawText(Money.format(state.ticker, minV), leftPad + 4f, topPad + h + axisText, tp)
             drawText(fmtDate(pts.first().t), leftPad + 4f, size.height - 4f, tp)
             val endLabel = fmtDate(pts.last().t)
             drawText(endLabel, leftPad + w - tp.measureText(endLabel), size.height - 4f, tp)
@@ -313,9 +317,11 @@ private fun PriceChart(
     }
 }
 
+// v1.48：5つ並ぶので、入りきらなければ次の行へ送る
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Legend(state: EtfState, colors: LineColors) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         LegendDot("価格", colors.price)
         if (state.dipPrice != null) LegendDot("押し目", colors.dip)
         if (state.deepDipPrice != null) LegendDot("深押し", colors.deep)

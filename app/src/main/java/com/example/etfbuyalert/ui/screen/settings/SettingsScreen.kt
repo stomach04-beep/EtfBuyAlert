@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.ui.NoBreak
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -269,7 +270,7 @@ private fun HealthBanner(states: List<EtfState>) {
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "⚠ 監視設定に抜けがあります（${report.total}件）",
+                "⚠ 監視設定に抜けがあります" + NoBreak.keep("（${report.total}件）"),
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.onErrorContainer
@@ -393,6 +394,7 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onToggl
             Text(title, fontSize = 15.sp)
             Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(12.dp))   // v1.48：説明文の終わりがスイッチにくっつかないように
         Switch(checked = checked, onCheckedChange = onToggle)
     }
 }
