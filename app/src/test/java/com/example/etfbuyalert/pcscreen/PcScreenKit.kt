@@ -16,8 +16,14 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -28,6 +34,7 @@ import kotlin.math.pow
  *スマホを使わずに画面を描き、
  *   1) 画像を app/build/pc-screens/ に保存する（Claude が目で見る）
  *   2) 文字の欠け・読めない色の疑いを文字で返す
+ *   3) 部品のつぶれ・隠れの疑いを「PCNEW」の行で知らせる（2026-12-22。まだ合否には使わない）
  *
  * 字体はスマホ（Galaxy S25）から読み取った物を使う（AndroidStudioProjects の phone_font.py・2026-12-17）。
  * 文字の高さは PC のほうが少し高いことがある。判定は「疑い」で、0件でも実機の合格の証拠にはしない。
@@ -70,12 +77,65 @@ object PcScreenKit {
         }
     }
 
+    /** 押せる部品の縦か横がこれ未満なら「つぶれ」の疑い（dp） */
+    private const val MIN_TOUCH_DP = 16
+
+    /** 送れない所で、部品の見えている割合がこれ未満なら「隠れ」の疑い */
+    private const val VISIBLE_SHARE = 0.8f
+
+    /** 最後に保存した画像の名前。「PCNEW」の行がどの画面の物か分かるように付ける */
+    private var lastSaved = ""
+
     /** 画像を PNG で保存して、保存先を返す */
     fun save(bitmap: Bitmap, name: String): File {
         val file = File(outDir, "$name.png")
-        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        writePng(bitmap, file)
+        lastSaved = name
         println("PCSCREEN ${file.absolutePath}")
         return file
+    }
+
+    /**
+     * 圧縮を軽くした PNG。Bitmap.compress は試験の時間の約4割を使っていた（2026-12-22 実測。1枚0.2〜0.35秒→半分以下）。
+     * 画素は同じ（半透明の画素だけ、明るさが1段階ずれることがある）
+     */
+    private fun writePng(bitmap: Bitmap, file: File) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h).also { bitmap.getPixels(it, 0, w, 0, 0, w, h) }
+        val body = ByteArrayOutputStream()
+        val deflater = Deflater(Deflater.BEST_SPEED)
+        DeflaterOutputStream(body, deflater, 65_536).use { out ->
+            // 1行の頭の 0 は「前の行との差を取らない」の印
+            val line = ByteArray(1 + w * 3)
+            for (y in 0 until h) {
+                var o = 1
+                for (x in 0 until w) {
+                    val c = pixels[y * w + x]
+                    line[o++] = (c shr 16).toByte()
+                    line[o++] = (c shr 8).toByte()
+                    line[o++] = c.toByte()
+                }
+                out.write(line)
+            }
+        }
+        deflater.end()
+        DataOutputStream(FileOutputStream(file).buffered()).use { out ->
+            fun chunk(type: String, data: ByteArray) {
+                val head = type.toByteArray(Charsets.US_ASCII)
+                val crc = CRC32().apply { update(head); update(data) }
+                out.writeInt(data.size)
+                out.write(head)
+                out.write(data)
+                out.writeInt(crc.value.toInt())
+            }
+            out.writeInt(0x89504E47.toInt())
+            out.writeInt(0x0D0A1A0A)
+            // 8ビット・RGB
+            chunk("IHDR", ByteBuffer.allocate(13).putInt(w).putInt(h).put(8).put(2).put(0).put(0).put(0).array())
+            chunk("IDAT", body.toByteArray())
+            chunk("IEND", ByteArray(0))
+        }
     }
 
     /**
@@ -135,6 +195,10 @@ object PcScreenKit {
             val ratio = if (isDisabled(node)) null else contrast(node, bitmap)
             if (ratio != null && ratio < MIN_CONTRAST) found += "PALE「$text」" + "%.1f".format(ratio)   // 文字に「%」が入っていても落ちないよう、数字だけを整える
         }
+        // 新しい判定は知らせるだけ。誤報の数を全アプリで見てから合否に入れる（2026-12-22）
+        runCatching { layoutProblems(rule, skip) }
+            .onSuccess { list -> list.forEach { println("PCNEW $lastSaved $it") } }
+            .onFailure { println("PCNEW $lastSaved ERROR ${it.javaClass.simpleName}: ${it.message}") }
         return found + overlaps(rule, skip)
     }
 
@@ -173,6 +237,69 @@ object PcScreenKit {
             }
         }
         return found
+    }
+
+    /**
+     * 部品の置き方の疑い（2026-12-22）。
+     *   SQUEEZED＝押せる部品がつぶれて押せない（Perfect Alarm の鳴動画面で「停止」が高さ0になった形）
+     *   HIDDEN＝縦横に送れない所で、文字か押せる部品が画面や箱の外に出て見えない
+     *   NARROW＝短い文字が1行に1〜2字ずつ縦に割れている（SPLIT は6字まで。これは長い語も見る）
+     * 送れば見える所に隠れた部品は数えない（切り取られて幅も高さも0になるので、数えると誤報になる）。
+     */
+    fun layoutProblems(rule: ComposeTestRule, skip: (SemanticsNode) -> Boolean = { false }): List<String> {
+        rule.waitForIdle()
+        val found = mutableListOf<String>()
+        val root = rule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        val density = root.layoutInfo.density.density
+        val screenW = root.size.width.toFloat()
+        val screenH = root.size.height.toFloat()
+
+        /** 部品の呼び名。自分に文字が無ければ中の文字を使う */
+        fun label(n: SemanticsNode): String {
+            val own = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+                ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("")
+            if (!own.isNullOrBlank()) return own
+            return n.children.firstNotNullOfOrNull { c -> label(c).ifBlank { null } } ?: ""
+        }
+
+        fun walk(n: SemanticsNode, parentV: Boolean, parentH: Boolean) {
+            if (!n.layoutInfo.isPlaced || skip(n)) return
+            val hasText = n.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null &&
+                !n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.isNullOrBlank()
+            val touch = n.config.getOrNull(SemanticsActions.OnClick) != null ||
+                n.config.getOrNull(SemanticsProperties.ToggleableState) != null
+            val w = n.size.width
+            val h = n.size.height
+            if (hasText || touch) {
+                val b = n.boundsInRoot
+                val seenW = max(0f, min(b.right, screenW) - max(b.left, 0f))
+                val seenH = max(0f, min(b.bottom, screenH) - max(b.top, 0f))
+                val scrolledAway = (parentV || parentH) && (seenW <= 0f || seenH <= 0f)
+                if (w > 0 && h > 0 && !scrolledAway) {
+                    if (!parentV && seenH < h * VISIBLE_SHARE) {
+                        found += "HIDDEN「${label(n)}」高さ ${seenH.toInt()}/$h"
+                    } else if (!parentH && seenW < w * VISIBLE_SHARE) {
+                        found += "HIDDEN「${label(n)}」幅 ${seenW.toInt()}/$w"
+                    }
+                }
+                if (touch && (w < MIN_TOUCH_DP * density || h < MIN_TOUCH_DP * density)) {
+                    found += "SQUEEZED「${label(n)}」${(w / density).toInt()}x${(h / density).toInt()}dp"
+                }
+            }
+            if (hasText) {
+                val results = mutableListOf<TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+                results.forEach { r ->
+                    val s = r.layoutInput.text.text
+                    if ('\n' !in s && r.lineCount >= 3 && s.length <= r.lineCount * 2.5f) found += "NARROW「$s」${r.lineCount}行"
+                }
+            }
+            val scrollV = parentV || n.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null
+            val scrollH = parentH || n.config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange) != null
+            n.children.forEach { walk(it, scrollV, scrollH) }
+        }
+        rule.runOnUiThread { walk(root, false, false) }
+        return found.distinct()
     }
 
     /** 調べた文字の数（0 なら何も調べていない＝合格にしない） */
