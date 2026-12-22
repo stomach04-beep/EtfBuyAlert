@@ -14,6 +14,8 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import com.example.etfbuyalert.MainViewModel
+import com.example.etfbuyalert.data.model.ChartPoint
+import com.example.etfbuyalert.data.network.YahooFinanceClient
 import com.example.etfbuyalert.data.repository.Settings
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -52,6 +54,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 /**
  * 本物の MainActivity を PC 上で起動して画面を描く（2026-12-21。手本は NotiSweeper の同じ名前の試験）。
@@ -60,13 +64,14 @@ import org.robolectric.annotation.GraphicsMode
  *  1) application = Application::class … 本物の EtfBuyAlertApp（時刻の予約・取りこぼしの回収）を動かさない
  *  2) 画面を開くと裏の仕事が頼まれる → 試験用 WorkManager の工場で「何もせず成功」に差し替える
  *  3) Notion の鍵は空・グラフは今さっき保存した見本・それでも出る通信は使われていない宛先へ
+ *  4) 株価の取得係は NoYahoo に差し替え、待たずに失敗させる
  * 更新・★・保存・テスト通知・全消去は押さない（★は Notion へ書きに行く）。
  * 試験に入っていない状態：全消去の確認・時刻を選ぶ窓・★の保存に失敗した知らせ・グラフの中の文字の判定（絵で見る）・
  * ウィジェット・通知。
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], application = Application::class, qualifiers = "ja-rJP-w360dp-h780dp-xxhdpi")
+@Config(sdk = [36], application = Application::class, shadows = [NoYahoo::class], qualifiers = "ja-rJP-w360dp-h780dp-xxhdpi")
 class PcScreenTest {
 
     @get:Rule
@@ -316,8 +321,9 @@ class PcScreenTest {
     @Test
     fun detail_failed() = assertClean(
         shootAll("detail_failed", listOf("チャートを取得できませんでした"), tall = 2200, ready = "見本化学工業",
-            seed = { PcSample.fill(context, tab = Settings.TAB_JP) }) {
+            seed = { NoYahoo.calls.set(0); PcSample.fill(context, tab = Settings.TAB_JP) }) {
             tap("見本化学工業"); waitText("チャートを取得できませんでした", 30_000)
+            assertTrue("差し替えた取得係が使われていない", NoYahoo.calls.get() > 0)
         })
 
     // ---- 設定 ----
@@ -380,5 +386,31 @@ class PcScreenTest {
         val NUM_HEAD = "0123456789,.▲▼+-−±".toSet()
         val NUM_DIGIT = "0123456789,.".toSet()
         val NUM_TAIL = "0123456789,.円%％件本日回票億倍pt銘分時".toSet()
+    }
+}
+
+/**
+ * 株価の取得係の代わり。本物は失敗のたびに 0.8秒→1.6秒→2.4秒 待って取り直すので、失敗の画面を6枚撮るだけで約30秒かかっていた（2026-12-22）。
+ * 待たずに「取れなかった」を返す。失敗した後の画面の動きは本物のコードを通る
+ */
+@Implements(value = YahooFinanceClient::class, isInAndroidSdk = false)
+class NoYahoo {
+    @Implementation
+    fun fetchQuote(ticker: String): YahooFinanceClient.Quote? = failed()
+
+    @Implementation
+    fun fetchHistory(ticker: String, range: String): List<ChartPoint>? = failed()
+
+    @Implementation
+    fun fetchWeeklyCloses(ticker: String): List<ChartPoint>? = failed()
+
+    private fun <T> failed(): T? {
+        calls.incrementAndGet()
+        return null
+    }
+
+    companion object {
+        /** 呼ばれた回数（差し替えが効いているかを試験で確かめる） */
+        val calls = java.util.concurrent.atomic.AtomicInteger()
     }
 }
