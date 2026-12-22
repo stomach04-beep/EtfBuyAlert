@@ -180,7 +180,11 @@ object AlertEngine {
         val prevZone = zoneOf(state.lastZone)
         val newZone = zoneForNotify(s, prevZone)
         if (newZone != Zone.NODATA) {
-            if (prevZone != null && prevZone != newZone && t.zoneChange && alerts.isEmpty()) {
+            // v1.49: 押し目・深押しの印が立ったまま（24時間の待ちの間）同じゾーンへ入り直した回は鳴らさない。
+            // 鳴らすと、黙らせたライン通知の代わりに「通常→押し目」が鳴る（Fable の指摘）。
+            // ゾーンそのものは据え置かない（据え置くと「押し目→通常」が最大24時間遅れて夜中に鳴る・点検役の指摘）
+            val reentryWhileArmed = (newZone == Zone.DIP && state.dipArmed) || (newZone == Zone.DEEP && state.deepArmed)
+            if (prevZone != null && prevZone != newZone && t.zoneChange && alerts.isEmpty() && !reentryWhileArmed) {
                 alerts += Alert(
                     "ステージ変化",
                     "🔄 ${state.ticker} ステージ変化: ${prevZone.label} → ${newZone.label}",
@@ -358,10 +362,8 @@ object AlertEngine {
         val price = state.price ?: return raw
         val stay = when (prev) {
             Zone.STOP -> state.purchased && state.stopLossPrice != null && price < state.stopLossPrice * (1 + REARM)
-            // v1.49: 押し目・深押しの印が立っている間（＝24時間の待ちの間）はゾーンも据え置く。
-            // 据え置かないと、ライン通知を黙らせた分だけ「通常→押し目」のステージ変化が代わりに鳴る（Fable の指摘）
-            Zone.DEEP -> state.deepArmed || (state.deepDipPrice != null && price <= state.deepDipPrice * (1 + REARM))
-            Zone.DIP -> state.dipArmed || (state.dipPrice != null && price <= state.dipPrice * (1 + REARM))
+            Zone.DEEP -> state.deepDipPrice != null && price <= state.deepDipPrice * (1 + REARM)
+            Zone.DIP -> state.dipPrice != null && price <= state.dipPrice * (1 + REARM)
             Zone.BREAKOUT -> state.breakoutPrice != null && price >= state.breakoutPrice * (1 - REARM)
             else -> false
         }

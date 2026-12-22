@@ -44,8 +44,10 @@ class ConfirmedBarsRearmTest {
         val (s1, a1) = step(st(110.0, t0), 99.0, t0)            // 割れた → 鳴る
         assertEquals(listOf("押し目"), a1)
         assertEquals(t0, s1.dipArmedAt)
-        val (s2, _) = step(s1, 102.0, t0 + 2 * hour)            // +1%超に戻った（2時間後）
+        val (s2, a2) = step(s1, 102.0, t0 + 2 * hour)           // +1%超に戻った（2時間後）
         assertTrue("24時間たつ前は印を外さない", s2.dipArmed)
+        // ゾーンは据え置かない：「押し目→通常」は戻ったその回に出る（24時間遅れて夜中に鳴らない）
+        assertEquals(listOf("ステージ変化"), a2)
         val (_, a3) = step(s2, 99.0, t0 + 3 * hour)             // また割れた
         // ライン通知もステージ変化（通常→押し目）も鳴らない（ゾーンも印の間は据え置く）
         assertTrue("行き来では何も鳴らない: $a3", a3.isEmpty())
@@ -171,6 +173,15 @@ class ConfirmedBarsRearmTest {
         val asOf = jstMs(holiday, 16, 5)                        // 16:05 に取り直したが月曜の足のまま
         assertFalse(SellRules.needsRefresh(asOf, "2026-11-02", "2026-11-03", jstMs(holiday, 17, 5)))
         assertTrue(SellRules.needsRefresh(asOf, "2026-11-02", "2026-11-03", jstMs(holiday, 22, 10)))
+    }
+
+    @Test
+    fun 取得に失敗した回も6時間空ける() {
+        // 上場の浅い銘柄など。試した記録だけ進む（sellBarDate は前のまま＝null）
+        val tue = LocalDate.of(2026, 12, 22)
+        val tried = jstMs(tue, 16, 5)
+        assertFalse(SellRules.needsRefresh(tried, null, "2026-12-22", jstMs(tue, 21, 0)))
+        assertTrue(SellRules.needsRefresh(tried, null, "2026-12-22", jstMs(tue, 22, 10)))
     }
 
     @Test

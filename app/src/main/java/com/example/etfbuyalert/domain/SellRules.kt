@@ -135,12 +135,13 @@ object SellRules {
      *  - 1回も計算していない／前回の記録が無い（旧データ）→ 取り直す
      *  - 前回の足がもう最新 → 取り直さない（同じ確定足で計算しても結果は同じ）
      *  - 同じ立会日のために前回取り直したが足が進まなかった（祝日など）→ 6時間おき
-     *  - 取得の失敗は記録を進めないので、毎時のチェックで再試行される（以前と同じ）
+     *  - 取得・計算に失敗した回も「試した」記録（sellCheckedFor・sellAsOf）だけ進めるので、6時間おき
+     * @param sellAsOf 最後に取り直しを試みた時刻（成功・失敗とも）
      */
     fun needsRefresh(sellAsOf: Long, sellBarDate: String?, sellCheckedFor: String?, now: Long): Boolean {
-        if (sellAsOf <= 0L || sellBarDate == null) return true
+        if (sellAsOf <= 0L) return true
         val expected = ConfirmedBars.latestExpectedSession(isJp = true, now = now).toString()
-        if (sellBarDate >= expected) return false
+        if (sellBarDate != null && sellBarDate >= expected) return false
         if (sellCheckedFor == expected && now - sellAsOf < HOLIDAY_RETRY_MS) return false
         return true
     }

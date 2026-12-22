@@ -98,7 +98,7 @@ data class EtfState(
     val sellMa50: Double? = null,        // 50日移動平均（直近確定バー時点）
     val sellTrailFired: Boolean = false, // ① トレール-15% 点灯中（確定終値ベース）
     val sellMa50Fired: Boolean = false,  // ② 50日線割れ 点灯中（確定終値ベース）
-    val sellAsOf: Long = 0L,             // 売り判定の最終計算成功時刻（失敗時は前回値で継続）
+    val sellAsOf: Long = 0L,             // 売り判定を最後に取り直した（試みた）時刻。v1.49 から失敗の回も進める（6時間空けるため）
     // v1.49: 売り時の再計算を「確定した足の日付が進んだとき」にするための記録（以前は6時間おき＝最大6時間遅れた）
     val sellBarDate: String? = null,     // 前回の判定に使った最後の確定足の日付（"yyyy-MM-dd"）
     val sellCheckedFor: String? = null,  // 前回の計算時点で「確定しているはず」だった立会日（祝日の空振りを6時間おきに抑える）

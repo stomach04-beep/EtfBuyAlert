@@ -391,8 +391,8 @@ class EtfRepository(private val context: Context) {
      *   ・日本株のみ … 検証エビデンス（J-Quants 1,837事象・8年全勝）が日本株だけのため
      *   ・保有中のみ … 売りサインは持っていない銘柄には意味がなく、3年ぶんの日足取得を
      *                  全90銘柄でやると通信も電池も無駄なため（損切り通知と同じ考え方）
-     * 判定は日足の確定終値ベース（SellRulesが当日未確定バーを落とす）なので、
-     * 再計算は6時間に1回まで。失敗時は前回のシグナルを維持する。
+     * 判定は日足の確定終値ベース（SellRulesが当日未確定バーを落とす）。再計算の時機は SellRules.needsRefresh
+     * （確定した足の日付が進んだら・v1.49）。失敗時は前回のシグナルを維持し、取り直しは6時間空ける。
      */
     private fun refreshSellSignal(st: EtfState, now: Long): EtfState {
         if (st.sellExcluded || !st.purchased) return clearIfStale(st)
@@ -401,11 +401,14 @@ class EtfRepository(private val context: Context) {
         if (!SellRules.needsRefresh(st.sellAsOf, st.sellBarDate, st.sellCheckedFor, now)) return st
         val expected = ConfirmedBars.latestExpectedSession(isJp = true, now = now).toString()
 
-        // 3年の日足（アーム判定に12M+アーム窓24Mが要るため）。失敗時は前回値を維持
-        val hist = YahooFinanceClient.fetchHistory(st.ticker, "3y") ?: return st
+        // 失敗した回は前回のシグナルを維持し、「この立会日のために試した」記録だけ進めて6時間空ける
+        // （進めないと、上場の浅い銘柄や取得失敗が続く銘柄で、夜間・週末も毎時3年分を取りに行く・点検役の指摘）
+        val triedOnly = st.copy(sellCheckedFor = expected, sellAsOf = now)
+        // 3年の日足（アーム判定に12M+アーム窓24Mが要るため）
+        val hist = YahooFinanceClient.fetchHistory(st.ticker, "3y") ?: return triedOnly
         val sig = SellRules.calculate(hist, now) ?: run {
             Log.w(TAG, "${st.ticker}: 売り時判定に必要な日足が不足（前回値を維持）")
-            return st
+            return triedOnly
         }
         return st.copy(
             sellBarDate = sig.lastDate,
@@ -426,6 +429,8 @@ class EtfRepository(private val context: Context) {
         if (st.sellArmed) st.copy(
             sellArmed = false, sellTrailFired = false, sellMa50Fired = false,
             sellTrailArmed = false, sellMa50Armed = false,
+            // v1.49: 再計算の記録も消す（残すと除外OFF・買い直しの後、次の確定足まで取り直されない）
+            sellBarDate = null, sellCheckedFor = null,
         ) else st
 
     // 同期で見つけた生存監視の行（_APP_HEARTBEAT）のページID。同期に失敗した回は前回の値のまま
