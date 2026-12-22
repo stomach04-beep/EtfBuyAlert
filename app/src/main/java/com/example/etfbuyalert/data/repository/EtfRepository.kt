@@ -10,6 +10,7 @@ import com.example.etfbuyalert.data.network.NotionClient
 import com.example.etfbuyalert.data.network.YahooFinanceClient
 import com.example.etfbuyalert.domain.AlertEngine
 import com.example.etfbuyalert.domain.AssetKind
+import com.example.etfbuyalert.domain.ConfirmedBars
 import com.example.etfbuyalert.domain.EtfCategory
 import com.example.etfbuyalert.domain.HealthCheck
 import com.example.etfbuyalert.domain.Holding
@@ -52,10 +53,7 @@ class EtfRepository(private val context: Context) {
     // 毎回1年ぶんの日足を全銘柄ぶん取りに行くと通信も電池も無駄なので7日に1回までとする。
     private val MA_LINES_REFRESH_MS = 7L * 24 * 60 * 60 * 1000
 
-    // 売り時判定の再計算間隔。判定は日足の確定終値ベースなので1日1回で十分だが、
-    // 当日足の確定（16:00）をまたいだ最初のチェックで当日終値を拾えるよう6時間とする
-    // （対象は保有中の日本株個別株のみ＝件数が少なく通信負荷は小さい）。
-    private val SELL_REFRESH_MS = 6L * 60 * 60 * 1000
+    // 売り時判定の再計算の時機は SellRules.needsRefresh が単一定義（v1.49 で6時間おきから「確定足の日付が進んだら」へ）
 
     // 健全性チェック通知の間隔（週1回）。毎回鳴らすと無視される習慣がつくため。
     private val HEALTH_NOTIFY_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
@@ -170,9 +168,13 @@ class EtfRepository(private val context: Context) {
                 // 例外：通知が切られていた間に届いたラインは印を進めていないので、
                 // 通知を戻した後の回は閉場中でもここで鳴る（まだラインの内側にいるときだけ）。
                 skipCount++
+                // v1.49: 売り時は閉場中でも「確定した足が進んだ」なら取り直す（保有中の日本株個別株だけ・
+                // 判定は SellRules.needsRefresh）。以前は開場中の回でしか呼ばれず、16時台の締めで
+                // 日足の取得だけ失敗した銘柄は翌朝の寄り付きまで取り直されなかった
+                val stSell = refreshSellSignal(st, now)
                 // 判定は済ませ（到達済みの印は進む）、オフのグループは鳴らす手前で落とす（v1.36）。
                 // 通知を出せない間は印を進めない（evaluateGated 参照）
-                val (kept, keptAlerts) = AlertEngine.evaluateGated(st, toggles, now, canPostAlert) { ns, a ->
+                val (kept, keptAlerts) = AlertEngine.evaluateGated(stSell, toggles, now, canPostAlert) { ns, a ->
                     NotifyGroup.shouldNotify(ns, a.category, muted)
                 }
                 for (a in keptAlerts) {
@@ -212,7 +214,7 @@ class EtfRepository(private val context: Context) {
             // 以前はPCの月次ジョブが計算してNotionへ書き戻し、アプリはその固定値を読むだけ
             // だったため、PCを起動しない月はラインが古いまま止まっていた。
             // 取得失敗時は前回のライン（＝Notion値か前回計算値）を維持する＝週足RSIと同じ流儀。
-            s = refreshMa200Lines(s, now)
+            s = refreshMa200Lines(s, now).let { AlertEngine.resetArmTimesIfLinesMoved(s, it) }   // v1.49
 
             // 売り時シグナル（保有中の日本株個別株のみ。検証済みルール＝SellRules参照）。
             // 取得失敗時は前回値キャッシュで継続（価格取得・週足RSIと同じ流儀）。
@@ -309,7 +311,8 @@ class EtfRepository(private val context: Context) {
         if (st.maLinesAsOf > 0L && elapsed < MA_LINES_REFRESH_MS) return retryLineWriteBack(st)
 
         val hist = YahooFinanceClient.fetchHistory(st.ticker, "1y") ?: return retryLineWriteBack(st)
-        val lines = Ma200Lines.compute(hist) ?: run {
+        // 取引中の今日の足（途中値）は落として計算する（2026-12-22。市場ごとの確定時刻は ConfirmedBars）
+        val lines = Ma200Lines.compute(hist, isJp = Symbol.isJp(st.ticker), now = now) ?: run {
             Log.w(TAG, "${st.ticker}: MA200ライン計算に必要なデータが不足（既存ラインを維持）")
             return retryLineWriteBack(st)
         }
@@ -394,8 +397,9 @@ class EtfRepository(private val context: Context) {
     private fun refreshSellSignal(st: EtfState, now: Long): EtfState {
         if (st.sellExcluded || !st.purchased) return clearIfStale(st)
         if (!SellRules.isEligible(st.ticker, st.name)) return st
-        val elapsed = now - st.sellAsOf
-        if (st.sellAsOf > 0L && elapsed < SELL_REFRESH_MS) return st
+        // v1.49: 「確定した足の日付が進んだら」再計算する（以前は6時間おきで、確定から最大6時間遅れた）
+        if (!SellRules.needsRefresh(st.sellAsOf, st.sellBarDate, st.sellCheckedFor, now)) return st
+        val expected = ConfirmedBars.latestExpectedSession(isJp = true, now = now).toString()
 
         // 3年の日足（アーム判定に12M+アーム窓24Mが要るため）。失敗時は前回値を維持
         val hist = YahooFinanceClient.fetchHistory(st.ticker, "3y") ?: return st
@@ -404,6 +408,8 @@ class EtfRepository(private val context: Context) {
             return st
         }
         return st.copy(
+            sellBarDate = sig.lastDate,
+            sellCheckedFor = expected,
             sellArmed = sig.armed,
             sellArmDate = sig.armDate,
             sellPeak = sig.peak,
@@ -536,8 +542,12 @@ class EtfRepository(private val context: Context) {
                 sellTrailFired = prev?.sellTrailFired ?: false,
                 sellMa50Fired = prev?.sellMa50Fired ?: false,
                 sellAsOf = prev?.sellAsOf ?: 0L,
+                sellBarDate = prev?.sellBarDate,
+                sellCheckedFor = prev?.sellCheckedFor,
                 dipArmed = prev?.dipArmed ?: false,
                 deepArmed = prev?.deepArmed ?: false,
+                dipArmedAt = prev?.dipArmedAt ?: 0L,
+                deepArmedAt = prev?.deepArmedAt ?: 0L,
                 breakoutArmed = prev?.breakoutArmed ?: false,
                 stopArmed = prev?.stopArmed ?: false,
                 rsiTake1Armed = prev?.rsiTake1Armed ?: false,
@@ -545,7 +555,7 @@ class EtfRepository(private val context: Context) {
                 sellTrailArmed = prev?.sellTrailArmed ?: false,
                 sellMa50Armed = prev?.sellMa50Armed ?: false,
                 lastZone = prev?.lastZone ?: ""
-            )
+            ).let { AlertEngine.resetArmTimesIfLinesMoved(prev, it) }   // v1.49: ラインが動いたら24時間の待ちを外す
         }
         // 急落優良（RTX自動）行の新規追加を1回だけ通知する。
         // reversal-screener のRTX型検知ジョブがNotionへ登録した銘柄に「気づく」ための通知で、

@@ -2,8 +2,6 @@ package com.example.etfbuyalert.domain
 
 import com.example.etfbuyalert.data.model.ChartPoint
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
 // ============================================================
@@ -25,7 +23,7 @@ import java.time.ZoneId
 //
 // 【未確定バーの除外】検証は日足終値ベース。ザラ場の一時的な上下で
 // 判定すると検証していない別ルールになるため、当日のバーは
-// 東証の大引け（15:00）+10分を過ぎるまで計算から落とす（週足RSIと同じ流儀）。
+// 東京時間16:00を過ぎるまで計算から落とす（基準は ConfirmedBars の1か所）。
 // 対象は日本株のみなので市場タイムゾーンは Asia/Tokyo 固定でよい。
 // ============================================================
 object SellRules {
@@ -46,10 +44,8 @@ object SellRules {
     const val TRAIL_REARM_PCT = 0.13
     const val MA_REARM = 0.01
 
-    private val TOKYO: ZoneId = ZoneId.of("Asia/Tokyo")
-    // 当日の日足を確定値とみなす時刻。東証の大引けは15:30（2024-11-05〜）、
-    // Yahooの日本株は約20分遅れなので、余裕を見て16:00とする（旧15:10は引け前の値を確定扱いしていた）
-    private val CLOSE_CONFIRMED: LocalTime = LocalTime.of(16, 0)
+    // 日付の区切りは東京時間（対象は日本株のみ）。確定の時刻（16:00）は ConfirmedBars が単一定義
+    private val TOKYO: ZoneId = ConfirmedBars.TOKYO
 
     // 判定結果（EtfStateへキャッシュされ、AlertEngineが通知判定に使う）
     data class Signal(
@@ -120,18 +116,34 @@ object SellRules {
         )
     }
 
-    // 当日バーが未確定（東京時間で16:00前）なら最後のバーを落とす
-    private fun dropUnconfirmed(sorted: List<ChartPoint>, now: Long): List<ChartPoint> {
-        val nowJst = Instant.ofEpochMilli(now).atZone(TOKYO)
-        val lastBarDate = Instant.ofEpochSecond(sorted.last().t).atZone(TOKYO).toLocalDate()
-        val isToday = lastBarDate == nowJst.toLocalDate()
-        return if (isToday && nowJst.toLocalTime().isBefore(CLOSE_CONFIRMED)) {
-            sorted.dropLast(1)
-        } else sorted
-    }
+    // 当日バーが未確定（東京時間で16:00前）なら最後のバーを落とす。
+    // 判定は ConfirmedBars に一本化（200日線と同じ基準。2026-12-22）
+    private fun dropUnconfirmed(sorted: List<ChartPoint>, now: Long): List<ChartPoint> =
+        ConfirmedBars.dropUnconfirmed(sorted, isJp = true, now = now)
 
     private fun dateOf(epochSec: Long): String =
         Instant.ofEpochSecond(epochSec).atZone(TOKYO).toLocalDate().toString()
+
+    // 足が来ない日（祝日）に取り直す間隔。以前の再計算間隔（6時間）をそのまま上限として残す
+    const val HOLIDAY_RETRY_MS = 6L * 60 * 60 * 1000
+
+    /**
+     * 売り時を今再計算すべきか【純関数・テスト対象・再計算の時機の単一定義】（v1.49）。
+     *
+     * 以前は「前回から6時間」だけで決めていて、16:00 の確定をまたいでも最大6時間遅れた。
+     * 今は「確定しているはずの最新の立会日」が前回の判定に使った足より新しければすぐ取り直す。
+     *  - 1回も計算していない／前回の記録が無い（旧データ）→ 取り直す
+     *  - 前回の足がもう最新 → 取り直さない（同じ確定足で計算しても結果は同じ）
+     *  - 同じ立会日のために前回取り直したが足が進まなかった（祝日など）→ 6時間おき
+     *  - 取得の失敗は記録を進めないので、毎時のチェックで再試行される（以前と同じ）
+     */
+    fun needsRefresh(sellAsOf: Long, sellBarDate: String?, sellCheckedFor: String?, now: Long): Boolean {
+        if (sellAsOf <= 0L || sellBarDate == null) return true
+        val expected = ConfirmedBars.latestExpectedSession(isJp = true, now = now).toString()
+        if (sellBarDate >= expected) return false
+        if (sellCheckedFor == expected && now - sellAsOf < HOLIDAY_RETRY_MS) return false
+        return true
+    }
 
     /** 日本株の個別株か（売り監視の対象範囲。検証エビデンスが日本株のみのため）。 */
     fun isEligible(ticker: String?, name: String?): Boolean {
