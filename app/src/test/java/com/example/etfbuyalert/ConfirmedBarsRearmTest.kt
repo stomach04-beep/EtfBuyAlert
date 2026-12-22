@@ -61,6 +61,27 @@ class ConfirmedBarsRearmTest {
         assertEquals(0L, moved.dipArmedAt)
         val same = AlertEngine.resetArmTimesIfLinesMoved(armed, armed.copy(price = 98.0))
         assertEquals(t0, same.dipArmedAt)
+        // v1.50: 1%未満の小さな書き換え（自動ラインの日々の動き）では待ちを外さない
+        val tiny = AlertEngine.resetArmTimesIfLinesMoved(armed, armed.copy(dipPrice = 100.5))
+        assertEquals(t0, tiny.dipArmedAt)
+        val removed = AlertEngine.resetArmTimesIfLinesMoved(armed, armed.copy(dipPrice = null))
+        assertEquals(0L, removed.dipArmedAt)
+    }
+
+    @Test
+    fun 二十四時間以内に二往復しても出口のステージ変化は最初の一回だけ() {
+        // v1.50（advisor の指摘）：黙って入り直した回にゾーンを進めると、戻るたびに「押し目→通常」が鳴っていた
+        val t0 = System.currentTimeMillis()
+        val (s1, a1) = step(st(110.0, t0), 99.0, t0)            // 割れた → 押し目が鳴る
+        assertEquals(listOf("押し目"), a1)
+        val (s2, a2) = step(s1, 102.0, t0 + 1 * hour)           // 1往復目の出口 → 1回だけ鳴る
+        assertEquals(listOf("ステージ変化"), a2)
+        val (s3, a3) = step(s2, 99.0, t0 + 2 * hour)            // 入り直し → 黙る
+        assertTrue("入り直しは黙る: $a3", a3.isEmpty())
+        val (s4, a4) = step(s3, 102.0, t0 + 3 * hour)           // 2往復目の出口 → 黙る
+        assertTrue("2往復目の出口は黙る: $a4", a4.isEmpty())
+        val (_, a5) = step(s4, 99.0, t0 + 4 * hour)             // また入り直し → 黙る
+        assertTrue("2往復目の入り直しも黙る: $a5", a5.isEmpty())
     }
 
     @Test

@@ -191,7 +191,11 @@ object AlertEngine {
                     "${state.name}\n現在値 ${Money.format(state.ticker, price)}\n${prevZone.label} → ${newZone.label} にステージが変わりました。"
                 )
             }
-            s = s.copy(lastZone = newZone.name)
+            // v1.50: 黙って入り直した回は記録のゾーンを進めない（advisor の指摘）。
+            // 進めると、次に +1% へ戻るたびに「押し目→通常」が往復ごとに鳴る。
+            // 据え置くのは入り直しの回だけなので、最初に戻った回の「押し目→通常」はその場で1回鳴る（遅れない）
+            val keepZone = reentryWhileArmed && prevZone != null
+            s = s.copy(lastZone = if (keepZone) prevZone!!.name else newZone.name)
         }
 
         return s to alerts
@@ -300,10 +304,18 @@ object AlertEngine {
      */
     fun resetArmTimesIfLinesMoved(old: EtfState?, new: EtfState): EtfState {
         if (old == null) return new
-        val dipAt = if (old.dipPrice == new.dipPrice) new.dipArmedAt else 0L
-        val deepAt = if (old.deepDipPrice == new.deepDipPrice) new.deepArmedAt else 0L
+        // v1.50: 1%未満の小さな動きは「同じライン」とみなす（自動ラインが毎日少しずつ書き換わっても待ちが外れないように）
+        val dipAt = if (sameLine(old.dipPrice, new.dipPrice)) new.dipArmedAt else 0L
+        val deepAt = if (sameLine(old.deepDipPrice, new.deepDipPrice)) new.deepArmedAt else 0L
         return if (dipAt == new.dipArmedAt && deepAt == new.deepArmedAt) new
         else new.copy(dipArmedAt = dipAt, deepArmedAt = deepAt)
+    }
+
+    /** 2つのラインが「同じ」か（どちらも無い・または差が1%未満）。null と値の組は別のラインとみなす */
+    internal fun sameLine(a: Double?, b: Double?): Boolean = when {
+        a == null || b == null -> a == b
+        a == b -> true
+        else -> kotlin.math.abs(a - b) < kotlin.math.abs(a) * 0.01
     }
 
     private inline fun evalLine(fire: Boolean, release: Boolean, armed: Boolean, enabled: Boolean, onFire: () -> Unit): Boolean {
