@@ -34,7 +34,7 @@ import kotlin.math.pow
  *スマホを使わずに画面を描き、
  *   1) 画像を app/build/pc-screens/ に保存する（Claude が目で見る）
  *   2) 文字の欠け・読めない色の疑いを文字で返す
- *   3) 部品のつぶれ・隠れの疑いを「PCNEW」の行で知らせる（2026-12-22。まだ合否には使わない）
+ *   3) 部品のつぶれ・隠れ・縦割れの疑いも同じ一覧で返す（2026-12-22 から合否に使う。layoutProblems を参照）
  *
  * 字体はスマホ（Galaxy S25）から読み取った物を使う（AndroidStudioProjects の phone_font.py・2026-12-17）。
  * 文字の高さは PC のほうが少し高いことがある。判定は「疑い」で、0件でも実機の合格の証拠にはしない。
@@ -83,14 +83,10 @@ object PcScreenKit {
     /** 送れない所で、部品の見えている割合がこれ未満なら「隠れ」の疑い */
     private const val VISIBLE_SHARE = 0.8f
 
-    /** 最後に保存した画像の名前。「PCNEW」の行がどの画面の物か分かるように付ける */
-    private var lastSaved = ""
-
     /** 画像を PNG で保存して、保存先を返す */
     fun save(bitmap: Bitmap, name: String): File {
         val file = File(outDir, "$name.png")
         writePng(bitmap, file)
-        lastSaved = name
         println("PCSCREEN ${file.absolutePath}")
         return file
     }
@@ -170,7 +166,7 @@ object PcScreenKit {
     /**
      * 疑いの一覧。
      *   CUT＝「…」で省略・行が足りない・幅からはみ出し ／ SPLIT＝短い語が2行以上に割れている ／ PALE＝地の色に近くて読めない
-     *   OVERLAP＝文字どうしが重なって描かれている（overlaps を参照）
+     *   OVERLAP＝文字どうしが重なって描かれている（overlaps を参照） ／ SQUEEZED・HIDDEN・NARROW＝置き方の崩れ（layoutProblems を参照）
      * hasVisualOverflow は使わない：1行の文字では、部品が確保した幅との差まで「はみ出し」に数え、
      * 欠けていない16件が全部当たった（2026-12-17 実測）。
      */
@@ -195,11 +191,7 @@ object PcScreenKit {
             val ratio = if (isDisabled(node)) null else contrast(node, bitmap)
             if (ratio != null && ratio < MIN_CONTRAST) found += "PALE「$text」" + "%.1f".format(ratio)   // 文字に「%」が入っていても落ちないよう、数字だけを整える
         }
-        // 新しい判定は知らせるだけ。誤報の数を全アプリで見てから合否に入れる（2026-12-22）
-        runCatching { layoutProblems(rule, skip) }
-            .onSuccess { list -> list.forEach { println("PCNEW $lastSaved $it") } }
-            .onFailure { println("PCNEW $lastSaved ERROR ${it.javaClass.simpleName}: ${it.message}") }
-        return found + overlaps(rule, skip)
+        return found + overlaps(rule, skip) + layoutProblems(rule, skip)
     }
 
     /**
@@ -243,8 +235,10 @@ object PcScreenKit {
      * 部品の置き方の疑い（2026-12-22）。
      *   SQUEEZED＝押せる部品がつぶれて押せない（Perfect Alarm の鳴動画面で「停止」が高さ0になった形）
      *   HIDDEN＝縦横に送れない所で、文字か押せる部品が画面や箱の外に出て見えない
-     *   NARROW＝短い文字が1行に1〜2字ずつ縦に割れている（SPLIT は6字まで。これは長い語も見る）
-     * 送れば見える所に隠れた部品は数えない（切り取られて幅も高さも0になるので、数えると誤報になる）。
+     *   NARROW＝7字以上の文字が1行に1〜2字ずつ縦に割れている（6字までは SPLIT が見る）
+     * 数えない物（全42アプリで誤報になった形）：
+     *   送れば見える所に隠れた部品（切り取られて幅も高さも0になる）／中の文字が全部見えている小さいボタン（字幕の時刻）／
+     *   縮めて描く部品（時計の一覧の端。元の大きさでなく、縮めた後の大きさと比べる）
      */
     fun layoutProblems(rule: ComposeTestRule, skip: (SemanticsNode) -> Boolean = { false }): List<String> {
         rule.waitForIdle()
@@ -262,6 +256,31 @@ object PcScreenKit {
             return n.children.firstNotNullOfOrNull { c -> label(c).ifBlank { null } } ?: ""
         }
 
+        fun layouts(n: SemanticsNode): List<TextLayoutResult> {
+            val out = mutableListOf<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            return out
+        }
+
+        /** 中に文字があり、その文字が欠けずに全部入っているか（小さい文字のボタンを「つぶれ」にしない） */
+        fun textFits(n: SemanticsNode): Boolean {
+            val all = mutableListOf<TextLayoutResult>()
+            fun collect(x: SemanticsNode) { all += layouts(x); x.children.forEach(::collect) }
+            collect(n)
+            return n.size.width > 0 && n.size.height > 0 && all.any { it.layoutInput.text.isNotBlank() } && all.none { r ->
+                r.didOverflowHeight || r.size.height > n.size.height || r.size.width > n.size.width ||
+                    (0 until r.lineCount).any { r.isLineEllipsized(it) || r.getLineRight(it) - r.getLineLeft(it) > r.size.width + EDGE_TOLERANCE_PX }
+            }
+        }
+
+        /** 縮めて描く割合（横, 縦）。ふつうの部品は 1 */
+        fun drawnScale(n: SemanticsNode): Pair<Float, Float> {
+            val c = n.layoutInfo.coordinates
+            if (!c.isAttached || c.size.width == 0 || c.size.height == 0) return 1f to 1f
+            val full = root.layoutInfo.coordinates.localBoundingBoxOf(c, clipBounds = false)
+            return min(1f, full.width / c.size.width) to min(1f, full.height / c.size.height)
+        }
+
         fun walk(n: SemanticsNode, parentV: Boolean, parentH: Boolean) {
             if (!n.layoutInfo.isPlaced || skip(n)) return
             val hasText = n.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null &&
@@ -276,22 +295,21 @@ object PcScreenKit {
                 val seenH = max(0f, min(b.bottom, screenH) - max(b.top, 0f))
                 val scrolledAway = (parentV || parentH) && (seenW <= 0f || seenH <= 0f)
                 if (w > 0 && h > 0 && !scrolledAway) {
-                    if (!parentV && seenH < h * VISIBLE_SHARE) {
+                    val (scaleW, scaleH) = drawnScale(n)
+                    if (!parentV && seenH < h * scaleH * VISIBLE_SHARE) {
                         found += "HIDDEN「${label(n)}」高さ ${seenH.toInt()}/$h"
-                    } else if (!parentH && seenW < w * VISIBLE_SHARE) {
+                    } else if (!parentH && seenW < w * scaleW * VISIBLE_SHARE) {
                         found += "HIDDEN「${label(n)}」幅 ${seenW.toInt()}/$w"
                     }
                 }
-                if (touch && (w < MIN_TOUCH_DP * density || h < MIN_TOUCH_DP * density)) {
+                if (touch && (w < MIN_TOUCH_DP * density || h < MIN_TOUCH_DP * density) && !textFits(n)) {
                     found += "SQUEEZED「${label(n)}」${(w / density).toInt()}x${(h / density).toInt()}dp"
                 }
             }
             if (hasText) {
-                val results = mutableListOf<TextLayoutResult>()
-                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
-                results.forEach { r ->
+                layouts(n).forEach { r ->
                     val s = r.layoutInput.text.text
-                    if ('\n' !in s && r.lineCount >= 3 && s.length <= r.lineCount * 2.5f) found += "NARROW「$s」${r.lineCount}行"
+                    if (s.length > 6 && '\n' !in s && r.lineCount >= 3 && s.length <= r.lineCount * 2.5f) found += "NARROW「$s」${r.lineCount}行"
                 }
             }
             val scrollV = parentV || n.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null
