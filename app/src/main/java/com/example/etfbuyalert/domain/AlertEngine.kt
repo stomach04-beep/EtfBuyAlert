@@ -48,26 +48,29 @@ object AlertEngine {
         var s = state
 
         // --- 押し目（下抜けで通知）---
-        s = s.copy(dipArmed = evalLine(
+        // v1.49: 解除は「ライン+1%に戻った かつ 印が立ってから24時間」（ライン近辺の行き来で1日に何度も鳴るのを防ぐ）
+        val (dipA, dipAt) = evalTimedLine(
             fire = state.dipPrice != null && price <= state.dipPrice,
-            release = state.dipPrice == null || price > state.dipPrice * (1 + REARM),
-            armed = state.dipArmed, enabled = t.dip
+            releaseByPrice = state.dipPrice == null || price > state.dipPrice * (1 + REARM),
+            armed = state.dipArmed, armedAt = state.dipArmedAt, enabled = t.dip, now = now
         ) {
             alerts += Alert("押し目", "🟢 ${Symbol.display(state.ticker)} 押し目ライン到達",
                 "${state.name}\n現在値 ${Money.format(state.ticker, price)}（押し目 ${Money.format(state.ticker, state.dipPrice)} 以下）。" +
                     reason(state, "買い時の押し目ゾーンです。"))
-        })
+        }
+        s = s.copy(dipArmed = dipA, dipArmedAt = dipAt)
 
         // --- 深押し（さらに下・買い増し）---
-        s = s.copy(deepArmed = evalLine(
+        val (deepA, deepAt) = evalTimedLine(
             fire = state.deepDipPrice != null && price <= state.deepDipPrice,
-            release = state.deepDipPrice == null || price > state.deepDipPrice * (1 + REARM),
-            armed = state.deepArmed, enabled = t.dip
+            releaseByPrice = state.deepDipPrice == null || price > state.deepDipPrice * (1 + REARM),
+            armed = state.deepArmed, armedAt = state.deepArmedAt, enabled = t.dip, now = now
         ) {
             alerts += Alert("深押し", "🟢 ${Symbol.display(state.ticker)} 深押しライン到達",
                 "${state.name}\n現在値 ${Money.format(state.ticker, price)}（深押し ${Money.format(state.ticker, state.deepDipPrice)} 以下）。" +
                     reason(state, "買い増し検討ゾーンです。"))
-        })
+        }
+        s = s.copy(deepArmed = deepA, deepArmedAt = deepAt)
 
         // --- 順張り（上抜けで通知）---
         s = s.copy(breakoutArmed = evalLine(
@@ -177,7 +180,11 @@ object AlertEngine {
         val prevZone = zoneOf(state.lastZone)
         val newZone = zoneForNotify(s, prevZone)
         if (newZone != Zone.NODATA) {
-            if (prevZone != null && prevZone != newZone && t.zoneChange && alerts.isEmpty()) {
+            // v1.49: 押し目・深押しの印が立ったまま（24時間の待ちの間）同じゾーンへ入り直した回は鳴らさない。
+            // 鳴らすと、黙らせたライン通知の代わりに「通常→押し目」が鳴る（Fable の指摘）。
+            // ゾーンそのものは据え置かない（据え置くと「押し目→通常」が最大24時間遅れて夜中に鳴る・点検役の指摘）
+            val reentryWhileArmed = (newZone == Zone.DIP && state.dipArmed) || (newZone == Zone.DEEP && state.deepArmed)
+            if (prevZone != null && prevZone != newZone && t.zoneChange && alerts.isEmpty() && !reentryWhileArmed) {
                 alerts += Alert(
                     "ステージ変化",
                     "🔄 ${state.ticker} ステージ変化: ${prevZone.label} → ${newZone.label}",
@@ -224,10 +231,15 @@ object AlertEngine {
         // 丸ごと判定前へ戻すと解除まで巻き戻り、鳴らし済みの銘柄がいったん戻って再びラインへ落ちたときに
         // 印が立ったままで、通知を戻しても鳴らない（点検役の指摘・2026-12-10）。
         // lastZone は据え置く（進めると、通知を戻した回に「ステージ変化」が出なくなる）。
-        // evaluate が書き換えるのは下の8つの印と lastZone だけ（印を足したらここにも足す）
+        // evaluate が書き換えるのは下の8つの印・押し目/深押しの印の時刻・lastZone だけ（印を足したらここにも足す）
+        val heldDip = state.dipArmed && newState.dipArmed
+        val heldDeep = state.deepArmed && newState.deepArmed
         val held = newState.copy(
-            dipArmed = state.dipArmed && newState.dipArmed,
-            deepArmed = state.deepArmed && newState.deepArmed,
+            dipArmed = heldDip,
+            deepArmed = heldDeep,
+            // 新しく立った印を戻したときは時刻も判定前へ戻す（解除はそのまま通す）
+            dipArmedAt = if (heldDip == newState.dipArmed) newState.dipArmedAt else state.dipArmedAt,
+            deepArmedAt = if (heldDeep == newState.deepArmed) newState.deepArmedAt else state.deepArmedAt,
             breakoutArmed = state.breakoutArmed && newState.breakoutArmed,
             stopArmed = state.stopArmed && newState.stopArmed,
             rsiTake1Armed = state.rsiTake1Armed && newState.rsiTake1Armed,
@@ -259,6 +271,41 @@ object AlertEngine {
     // fire=true（ライン到達）かつ未通知 かつ 通知ON → onFire()して armed=true を返す。
     // release=true（ラインから1%以上離れて戻った）→ armed=false（次回また通知できる）。
     // どちらでもない（ラインとバッファの間）→ 現状維持（境界の小刻みな上下で連発させない）。
+    // 押し目・深押しの解除に要る待ち時間（v1.49・2026-12-22 利用者決定「解除に24時間の待ち」）
+    const val REARM_WAIT_MS = 24L * 60 * 60 * 1000
+
+    // 時間待ちつきの1ラインぶんの判定（押し目・深押し用）。戻り値は (印, 印が立った時刻)。
+    //   到達かつ未通知かつ通知ON → onFire() して (true, now)
+    //   価格がライン+1%に戻り、かつ印から24時間たった → (false, 0)＝次にまた割れたら鳴らせる
+    //   24時間たつ前に戻った → 印は立ったまま（行き来しても鳴らない）
+    //   印の時刻が無い旧データ（0）は、以前どおり価格だけで解除する
+    private inline fun evalTimedLine(
+        fire: Boolean, releaseByPrice: Boolean, armed: Boolean, armedAt: Long,
+        enabled: Boolean, now: Long, onFire: () -> Unit,
+    ): Pair<Boolean, Long> {
+        // 時計が戻って差が負になったときも待ち済みとみなす（印が外れないまま固まるのを防ぐ）
+        val waited = armedAt <= 0L || now < armedAt || now - armedAt >= REARM_WAIT_MS
+        return when {
+            fire -> if (!armed && enabled) { onFire(); true to now } else armed to armedAt
+            releaseByPrice && waited -> false to 0L
+            else -> armed to armedAt
+        }
+    }
+
+    /**
+     * ラインの値が変わった銘柄は、押し目・深押しの24時間の待ちを外す【純関数・テスト対象】（v1.49）。
+     * 待ちは「同じラインの行き来」を黙らせるためのもの。Notion の同期や200日線の再計算でラインが動いたのに
+     * 前のラインの待ちを引き継ぐと、新しいラインへの到達が最大24時間鳴らない。
+     * 印（armed）そのものは今までどおり価格で解除される（時刻を 0 にすると価格だけの解除に戻る）。
+     */
+    fun resetArmTimesIfLinesMoved(old: EtfState?, new: EtfState): EtfState {
+        if (old == null) return new
+        val dipAt = if (old.dipPrice == new.dipPrice) new.dipArmedAt else 0L
+        val deepAt = if (old.deepDipPrice == new.deepDipPrice) new.deepArmedAt else 0L
+        return if (dipAt == new.dipArmedAt && deepAt == new.deepArmedAt) new
+        else new.copy(dipArmedAt = dipAt, deepArmedAt = deepAt)
+    }
+
     private inline fun evalLine(fire: Boolean, release: Boolean, armed: Boolean, enabled: Boolean, onFire: () -> Unit): Boolean {
         return when {
             fire -> if (!armed && enabled) { onFire(); true } else armed

@@ -35,7 +35,22 @@ class MarketHoursTest {
         assertFalse(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 8, 30)))
         assertTrue(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 8, 55)))
         assertTrue(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 15, 35)))
-        assertFalse(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 15, 40)))
+        // v1.49: 15:59 までは立会の窓（締めは16時台から）
+        assertTrue(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 15, 59)))
+        assertFalse(MarketHours.inRegularWindow(true, jst(2026, 9, 1, 16, 0)))
+    }
+
+    @Test
+    fun 日本株の15時40分の回は締めにしない() {
+        // v1.49: 以前は 15:36〜15:59 の回が「取りこぼし補填」の締めになり、配信が出そろう前の値で
+        // その日の締めを済ませた扱いになっていた（16時台の締めが空振りした）
+        val d = MarketHours.decide(true, jst(2026, 9, 1, 15, 40), lastClosingDate = "2026-08-31")
+        assertTrue(d.fetch)
+        assertFalse(d.isClosingRun)
+        // 16時台の回で締める
+        val c = MarketHours.decide(true, jst(2026, 9, 1, 16, 5), lastClosingDate = "2026-08-31")
+        assertTrue(c.isClosingRun)
+        assertEquals("2026-09-01", c.sessionKey)
     }
 
     @Test

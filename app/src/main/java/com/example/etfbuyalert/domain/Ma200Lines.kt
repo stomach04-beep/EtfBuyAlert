@@ -48,10 +48,17 @@ object Ma200Lines {
      * 日足の終値系列からラインを計算する。
      * データ不足・欠損だらけの場合は null を返す（呼び出し側は既存の値を保持すること。
      * ここで 0 やダミー値を返すと、誤ったラインで通知が飛ぶ）。
+     *
+     * @param isJp 日本株か。渡すと、取引中の今日の足（途中値）を落としてから計算する
+     *             （2026-12-22：場中に再計算すると、200日線・20日高値・現値×1.02 に途中値が混ざっていた）。
+     *             null なら落とさない（試験で並びをそのまま渡すとき用）
+     * @param now  判定時刻（エポックミリ秒）
      */
-    fun compute(points: List<ChartPoint>): Lines? {
+    fun compute(points: List<ChartPoint>, isJp: Boolean? = null, now: Long = System.currentTimeMillis()): Lines? {
+        // 未確定の今日の足を落とす（基準は ConfirmedBars の1か所。日本株は東京16:00・米国株はNY16:30）
+        val usable = if (isJp == null) points else ConfirmedBars.dropUnconfirmed(points, isJp, now)
         // 0以下やNaNは Yahoo 応答の欠損行に混ざることがあるので必ず除外する
-        val closes = points.map { it.close }.filter { it > 0.0 && !it.isNaN() }
+        val closes = usable.map { it.close }.filter { it > 0.0 && !it.isNaN() }
         if (closes.size < MIN_BARS) return null
 
         val cur = closes.last()
@@ -60,7 +67,12 @@ object Ma200Lines {
         if (ma <= 0.0) return null
 
         val hi20 = closes.takeLast(BREAKOUT_LOOKBACK).max()
-        var breakout = maxOf(hi20, cur * 1.02)
+        // 「現値×1.02」の現値は、確定した終値と取引中の値の高い方にする（v1.49）。
+        // 確定値だけにすると、場中に+2%超まで上がっている回に再計算したとき、計算した瞬間に
+        // 順張りラインを上回っていて「順張り突破」がその場で鳴る（Fable の指摘）。ラインを現値より上に置くための下限なので、
+        // 上がっている途中値だけを使い、200日線・20日高値には途中値を混ぜない
+        val liveLast = points.maxByOrNull { it.t }?.close?.takeIf { it > 0.0 && !it.isNaN() } ?: cur
+        var breakout = maxOf(hi20, maxOf(cur, liveLast) * 1.02)
         // 現値が200日線より下にいる間は「200日線の回復」が復帰シグナルなので下限にする
         if (cur < ma) breakout = maxOf(breakout, ma)
 
