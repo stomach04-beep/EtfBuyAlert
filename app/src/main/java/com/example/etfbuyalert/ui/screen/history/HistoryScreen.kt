@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.example.etfbuyalert.ui.readableOn
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.data.model.NotificationLog
+import com.example.etfbuyalert.ui.kit.SwipeToConfirm
 import com.example.etfbuyalert.ui.kit.TabInfoBar
 import com.example.etfbuyalert.ui.rememberConsumeHorizontalOverscroll
 
@@ -84,6 +85,28 @@ fun HistoryScreen(
 
     // 選択中の絞り込み。画面回転や一時的なプロセス終了でも保持する
     var selectedKey by rememberSaveable { mutableStateOf(FILTER_ALL) }
+    // 「クリア」の確認を出しているか
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
+
+    // ===== クリアの確認（設定の全消去と同じ形）=====
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("通知履歴をクリア") },
+            text = {
+                Column {
+                    // 絞り込み中でも全種類が消えるので、件数は全体の数を出す
+                    Text("すべての種類の通知履歴 ${notifications.size}件を削除します。元に戻せません。")
+                    Spacer(Modifier.height(12.dp))
+                    // 履歴は取り消せないので「右端まで滑らせたときだけ」実行する
+                    SwipeToConfirm(text = "滑らせて削除", onConfirm = { onClear(); showClearDialog = false })
+                }
+            },
+            // 削除ボタンは置かない（実行は上のスワイプ確定だけ）
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showClearDialog = false }) { Text("キャンセル") } }
+        )
+    }
 
     // 2026-10-25 APP_RULES.md A2：見出し（アプリ名）は主画面の1か所だけにしたので、
     // TopAppBar の「通知履歴」と「クリア」はタブの先頭の細い行（TabInfoBar）へ移した
@@ -92,7 +115,8 @@ fun HistoryScreen(
             text = if (notifications.isEmpty()) "通知履歴" else "通知履歴 ${notifications.size}件"
         ) {
             if (notifications.isNotEmpty()) {
-                TextButton(onClick = onClear) { Text("クリア") }
+                // その場では消さず、確認を挟む（押し間違いで全部消えていた・v1.51）
+                TextButton(onClick = { showClearDialog = true }) { Text("クリア") }
             }
         }
         if (notifications.isEmpty()) {

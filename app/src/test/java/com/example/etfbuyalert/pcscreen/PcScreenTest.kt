@@ -14,6 +14,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import com.example.etfbuyalert.MainViewModel
+import com.example.etfbuyalert.NotificationHelper
 import com.example.etfbuyalert.data.model.ChartPoint
 import com.example.etfbuyalert.data.network.YahooFinanceClient
 import com.example.etfbuyalert.data.repository.Settings
@@ -25,16 +26,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,6 +157,14 @@ class PcScreenTest {
         }
     }
 
+    /** 小窓は別の窓なので、共通部品の onRoot をその窓の一番外側へ向ける（手本は AppManager の同じ名前の部品） */
+    private class WindowRule(private val base: ComposeTestRule, private val window: SemanticsMatcher) : ComposeTestRule by base {
+        override fun onNode(matcher: SemanticsMatcher, useUnmergedTree: Boolean): SemanticsNodeInteraction =
+            base.onNode(matcher.and(window), useUnmergedTree)
+    }
+
+    private val dialog = hasAnyDescendant(isDialog())
+
     // ---- 撮って調べる ----
 
     /**
@@ -161,6 +177,7 @@ class PcScreenTest {
         tall: Int = 780,
         waitMs: Long = 20_000,
         ready: String = mustShow.first(),
+        window: SemanticsMatcher? = null,
         seed: () -> Unit,
         navigate: () -> Unit = {},
     ): List<String> = looks.flatMap { look ->
@@ -177,13 +194,14 @@ class PcScreenTest {
             waitText(ready, waitMs)
             navigate()
             // 先に撮る（狙った文字が無くて止まったときも、何が出ていたかを画像で見られる）
-            val bitmap = PcScreenKit.capture(rule)
+            val target = if (window == null) rule else WindowRule(rule, window)
+            val bitmap = PcScreenKit.capture(target)
             PcScreenKit.save(bitmap, "${screen}_${look.tag}")
             PcScreenKit.requireTexts(rule, *mustShow.toTypedArray())
             val skip = { _: SemanticsNode -> false }
-            val count = PcScreenKit.textCount(rule, skip)
+            val count = PcScreenKit.textCount(target, skip)
             assertTrue("文字を1つも調べていない：$screen ${look.tag}", count > 0)
-            val bad = PcScreenKit.problems(rule, bitmap, skip) + brokenNumbers(skip)
+            val bad = PcScreenKit.problems(target, bitmap, skip) + brokenNumbers(skip, target)
             println("PCTEXT ${screen}_${look.tag} 調べた文字=$count 疑い=$bad")
             bad.map { b -> "${screen}_${look.tag} $b" }
         }
@@ -198,9 +216,9 @@ class PcScreenTest {
     }
 
     /** 数字の途中・数字と単位の間で行が折れている文字（共通の判定 CUT・SPLIT では見つからない） */
-    private fun brokenNumbers(skip: (SemanticsNode) -> Boolean = { false }): List<String> {
+    private fun brokenNumbers(skip: (SemanticsNode) -> Boolean = { false }, target: ComposeTestRule = rule): List<String> {
         val found = mutableListOf<String>()
-        PcScreenKit.eachText(rule, skip) { _, r ->
+        PcScreenKit.eachText(target, skip) { _, r ->
             val t = r.layoutInput.text.text
             val broken = (0 until r.lineCount - 1).any { line ->
                 val end = r.getLineEnd(line)
@@ -299,6 +317,41 @@ class PcScreenTest {
     fun history_empty() = assertClean(
         shootAll("history_empty", listOf("通知履歴はまだありません"), ready = PcSample.LONG_NAME,
             seed = { PcSample.fill(context, history = false) }) { tap("履歴") })
+
+    /** 確認のつまみを、溝の幅の to の割合の所まで滑らせる（1f で右端） */
+    private fun slide(to: Float) {
+        rule.onNodeWithContentDescription("滑らせて削除", substring = true).performTouchInput {
+            swipe(Offset(30.dp.toPx(), centerY), Offset(width * to - 1f, centerY), 400)
+        }
+        rule.waitForIdle()
+    }
+
+    /** 履歴を消す前の確認 */
+    @Test
+    fun dialog_clear_history() = assertClean(
+        shootAll("dialog_clear_history", listOf("通知履歴をクリア", "すべての種類", "滑らせて削除", "キャンセル"),
+            ready = PcSample.LONG_NAME, window = dialog,
+            seed = { PcSample.fill(context) }) { tap("履歴"); waitText("設定チェック", 5_000); tap("クリア") })
+
+    /** クリアを押しただけ・キャンセル・途中まででは消えず、右端まで滑らせたときだけ消える */
+    @Test
+    fun clear_history_needs_full_slide() {
+        PcSample.fill(context)
+        val before = NotificationHelper.loadHistory(context).size
+        assertTrue("見本の履歴が無い", before > 0)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitText(PcSample.LONG_NAME, 20_000)
+            tap("履歴"); waitText("設定チェック", 5_000); tap("クリア")
+            assertEquals(before, NotificationHelper.loadHistory(context).size)
+            tap("キャンセル")
+            assertEquals(before, NotificationHelper.loadHistory(context).size)
+            tap("クリア"); slide(0.5f)
+            assertEquals(before, NotificationHelper.loadHistory(context).size)
+            slide(1f)
+            assertEquals(0, NotificationHelper.loadHistory(context).size)
+            PcScreenKit.requireTexts(rule, "通知履歴はまだありません")
+        }
+    }
 
     // ---- 詳細 ----
 
