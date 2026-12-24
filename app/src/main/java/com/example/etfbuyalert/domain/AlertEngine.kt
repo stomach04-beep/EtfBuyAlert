@@ -183,7 +183,12 @@ object AlertEngine {
             // v1.49: 押し目・深押しの印が立ったまま（24時間の待ちの間）同じゾーンへ入り直した回は鳴らさない。
             // 鳴らすと、黙らせたライン通知の代わりに「通常→押し目」が鳴る（Fable の指摘）。
             // ゾーンそのものは据え置かない（据え置くと「押し目→通常」が最大24時間遅れて夜中に鳴る・点検役の指摘）
-            val reentryWhileArmed = (newZone == Zone.DIP && state.dipArmed) || (newZone == Zone.DEEP && state.deepArmed)
+            // v1.52: 「入り直し」は浅い側から下がって入った回だけ（Zone は深刻な順に並ぶので ordinal が小さくなる向き）。
+            // 深押し→押し目・損切り→深押しのように深い側から戻った回は、印が立ったままでも入り直しではない。
+            // 黙らせると「深押し→押し目」が鳴らず、記録が深押しのまま残って次に「深押し→通常」と出る（2026-12-24 点検）
+            val enteredFromShallower = prevZone == null || newZone.ordinal < prevZone.ordinal
+            val reentryWhileArmed = enteredFromShallower &&
+                ((newZone == Zone.DIP && state.dipArmed) || (newZone == Zone.DEEP && state.deepArmed))
             if (prevZone != null && prevZone != newZone && t.zoneChange && alerts.isEmpty() && !reentryWhileArmed) {
                 alerts += Alert(
                     "ステージ変化",
