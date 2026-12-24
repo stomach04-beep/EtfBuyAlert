@@ -85,6 +85,27 @@ class ConfirmedBarsRearmTest {
     }
 
     @Test
+    fun 深押しから押し目へ戻った回は入り直しではないのでステージ変化が鳴る() {
+        // v1.52（2026-12-24 点検）：押し目の印が立ったままでも、深い側から戻った回は黙らせない
+        val t0 = System.currentTimeMillis()
+        val base = EtfState(
+            pageId = "p", ticker = "AAA", name = "銘柄AAA",
+            dipPrice = 100.0, deepDipPrice = 90.0, lastZone = "NORMAL",
+        )
+        val (s1, a1) = step(st(110.0, t0, base), 99.0, t0)      // 押し目へ → 押し目が鳴る
+        assertEquals(listOf("押し目"), a1)
+        val (s2, a2) = step(s1, 89.0, t0 + 1 * hour)            // 深押しへ → 深押しが鳴る
+        assertEquals(listOf("深押し"), a2)
+        assertEquals("DEEP", s2.lastZone)
+        val (s3, a3) = step(s2, 95.0, t0 + 2 * hour)            // 深押し+1%超へ戻った（押し目の印は立ったまま）
+        assertTrue("押し目の印は立ったまま", s3.dipArmed)
+        assertEquals(listOf("ステージ変化"), a3)
+        assertEquals("記録のゾーンも押し目へ進む", "DIP", s3.lastZone)
+        val (_, a4) = step(s3, 102.0, t0 + 3 * hour)            // 通常へ → 「押し目→通常」が1回
+        assertEquals(listOf("ステージ変化"), a4)
+    }
+
+    @Test
     fun 二十四時間たって戻ってから割れたらまた鳴る() {
         val t0 = System.currentTimeMillis()
         val (s1, _) = step(st(110.0, t0), 99.0, t0)
