@@ -1,19 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   クラウドのバックアップ・機種変更の転送の両方で、鍵を持つファイルを端末の外へ出さない（LESSON-403）。
+   利用者が入れた鍵は etf_settings.xml に入っている。
+   保存ファイルの名前を変えたら、ここも必ずそろえる。
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="etf_settings.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="etf_settings.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>
