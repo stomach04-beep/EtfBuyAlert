@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.R
+import com.example.etfbuyalert.ui.MarkedText
 import com.example.etfbuyalert.ui.NoBreak
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -258,8 +260,9 @@ private fun HealthBanner(states: List<EtfState>) {
     if (states.isEmpty()) return
     val report = remember(states) { HealthCheck.inspect(states) }
     if (!report.hasIssue) {
-        Text(
-            "✅ 監視設定の抜けはありません（${states.size}銘柄を点検）",
+        MarkedText(
+            R.drawable.ic_ill_check,
+            "監視設定の抜けはありません（${states.size}銘柄を点検）",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.primary
         )
@@ -315,7 +318,7 @@ private fun BatteryOptimizationSection() {
 
     Section("電池最適化の除外") {
         if (exempted) {
-            Text("✅ 除外済みです。価格チェックが設定した間隔どおりに動きます。",
+            MarkedText(R.drawable.ic_ill_check, "除外済みです。価格チェックが設定した間隔どおりに動きます。",
                 fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         } else {
             Text("⚠ 未除外です。このままでは端末の省電力機能が価格チェックを数時間後回しにし、" +
