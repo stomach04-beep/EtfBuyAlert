@@ -38,6 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.R
+import com.example.etfbuyalert.ui.EmptyMark
+import com.example.etfbuyalert.ui.MarkedText
 import com.example.etfbuyalert.ui.NoBreak
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.ui.changeColor
@@ -211,20 +214,24 @@ fun WatchListScreen(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        Text(
-                            when {
-                                // 検索して0件のときは「タブのせいではない」ことを明示する
-                                searching -> "「$query」に一致する銘柄はありません\n（ティッカー・銘柄名の一部で探せます）"
-                                // 方式で絞った結果0件なのか、そもそも発火が無いのかを区別して伝える
-                                watchTab == Settings.TAB_FIRED && firedMethod != Settings.FIRED_METHOD_ALL ->
-                                    "この方式で発火中の銘柄はありません\n（「すべて」に戻すと他の方式の発火が見られます）"
-                                watchTab == Settings.TAB_FIRED -> "いま発火中（ライン到達）の銘柄はありません"
-                                watchTab == Settings.TAB_BOOKMARK -> "ブックマークした銘柄はありません\n（カード右上の★、またはNotionの「ブックマーク」列で登録できます）"
-                                watchTab == Settings.TAB_RTX -> "急落優良（イベント急落した優良大型株）の検知はいまありません\n（PC側の急落検知ジョブが自動で登録します。候補であり推奨ではありません）"
-                                watchTab == Settings.TAB_PICKAXE -> "つるはし候補（テーマ過熱×出遅れ）の検知はいまありません\n（PC側のつるはしレーダーが「本命が急騰したのに道具側が出遅れている」銘柄を自動で登録します。候補であり推奨ではありません）"
-                                else -> "この種別に該当する銘柄はありません"
-                            },
-                            fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (searching) EmptyMark(R.drawable.ic_ill_search)
+                            Text(
+                                when {
+                                    // 検索して0件のときは「タブのせいではない」ことを明示する
+                                    searching -> "「$query」に一致する銘柄はありません\n（ティッカー・銘柄名の一部で探せます）"
+                                    // 方式で絞った結果0件なのか、そもそも発火が無いのかを区別して伝える
+                                    watchTab == Settings.TAB_FIRED && firedMethod != Settings.FIRED_METHOD_ALL ->
+                                        "この方式で発火中の銘柄はありません\n（「すべて」に戻すと他の方式の発火が見られます）"
+                                    watchTab == Settings.TAB_FIRED -> "いま発火中（ライン到達）の銘柄はありません"
+                                    watchTab == Settings.TAB_BOOKMARK -> "ブックマークした銘柄はありません\n（カード右上の★、またはNotionの「ブックマーク」列で登録できます）"
+                                    watchTab == Settings.TAB_RTX -> "急落優良（イベント急落した優良大型株）の検知はいまありません\n（PC側の急落検知ジョブが自動で登録します。候補であり推奨ではありません）"
+                                    watchTab == Settings.TAB_PICKAXE -> "つるはし候補（テーマ過熱×出遅れ）の検知はいまありません\n（PC側のつるはしレーダーが「本命が急騰したのに道具側が出遅れている」銘柄を自動で登録します。候補であり推奨ではありません）"
+                                    else -> "この種別に該当する銘柄はありません"
+                                },
+                                textAlign = if (searching) TextAlign.Center else TextAlign.Start,  // 絵とそろえる
+                                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -695,16 +702,13 @@ private fun EtfCard(
                 Spacer(Modifier.height(4.dp))
                 val fired = st.sellTrailFired || st.sellMa50Fired
                 val sellText = when {
-                    st.sellTrailFired -> String.format("🟠 売り時点灯：高値から%.1f%%下落", -(st.sellDropPct ?: 0.0)) + NoBreak.keep("（-15%ルール）")
-                    st.sellMa50Fired -> "🟠 売り時点灯：50日線割れ"
+                    st.sellTrailFired -> String.format("売り時点灯：高値から%.1f%%下落", -(st.sellDropPct ?: 0.0)) + NoBreak.keep("（-15%ルール）")
+                    st.sellMa50Fired -> "売り時点灯：50日線割れ"
                     else -> String.format("売り監視中（高値から%.1f%%）", -(st.sellDropPct ?: 0.0))
                 }
-                Text(
-                    sellText,
-                    fontSize = 12.sp,
-                    fontWeight = if (fired) FontWeight.Bold else FontWeight.Normal,
-                    color = if (fired) Sem.fg(Tone.WARN) else MaterialTheme.colorScheme.onSurfaceVariant  // 直書きの橙→警戒の色
-                )
+                // 点灯は線の印＋警戒の色＋太字、監視中は文字だけ（色つき絵文字はやめた・2026-12-25）
+                if (fired) MarkedText(R.drawable.ic_ill_sell, sellText, 12.sp, Sem.fg(Tone.WARN), FontWeight.Bold)
+                else Text(sellText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // ニュース警告（PC側の照合ジョブがNotionへ書いた【要注意】材料。表示判定は NewsWarning が単一定義）
             // 発火していても「買ってはいけない発火」かもしれない印なので、警告色で目立たせる

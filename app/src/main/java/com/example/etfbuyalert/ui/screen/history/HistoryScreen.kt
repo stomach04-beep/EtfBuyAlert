@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.etfbuyalert.R
+import com.example.etfbuyalert.ui.EmptyMark
 import com.example.etfbuyalert.ui.readableOn
 import androidx.compose.ui.unit.sp
 import com.example.etfbuyalert.data.model.NotificationLog
@@ -121,7 +123,10 @@ fun HistoryScreen(
         }
         if (notifications.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("通知履歴はまだありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EmptyMark(R.drawable.ic_ill_bell)
+                    Text("通知履歴はまだありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         } else {
             // 件数が1件以上ある種類だけチップを出す（発火中タブの方式チップと同じ流儀）
