@@ -216,7 +216,13 @@ object PcScreenKit {
             // 入力欄の文字は欄の縦の真ん中に描かれる。上端に置くと、上の枠に乗る見出し（label）と誤って重なる
             // （2026-12-18 MacroAlert の「API キー」）
             val top = if (node.config.getOrNull(SemanticsProperties.EditableText) != null) b.top + (b.height - h) / 2 else b.top
-            boxes += t to Rect(b.left + left, top, b.left + right, top + h)
+            // 横に送れる入れ物（横タブなど）で一部が外へ切り取られた文字は、見えている幅（boundsInRoot）が本来の幅より狭い。
+            // そのまま本来の幅で四角を作ると、見えていない分が隣の文字へ食い込んで誤って重なる
+            // （2026-12-24 AutoTrader Vesper：左端で切れた「日ごと」が隣の「手法比較」と重なった扱いになった）。
+            // 切り取られているときは、見えている幅だけを四角にする
+            val clipped = b.width < r.size.width - EDGE_TOLERANCE_PX
+            val box = if (clipped) Rect(b.left, top, b.right, top + h) else Rect(b.left + left, top, b.left + right, top + h)
+            boxes += t to box
         }
         val found = mutableListOf<String>()
         for (i in boxes.indices) for (k in i + 1 until boxes.size) {
