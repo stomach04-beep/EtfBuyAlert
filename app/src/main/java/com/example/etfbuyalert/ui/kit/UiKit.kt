@@ -321,7 +321,10 @@ object Fmt {
     private val MDE = DateTimeFormatter.ofPattern("M/d(E)", LOCALE)
     private val YMD = DateTimeFormatter.ofPattern("yyyy/M/d", LOCALE)
 
-    /** 日時は今との距離で書き分ける：今日 07:12／今年 10/22(水) 07:12／それ以前 2025/3/4 */
+    /**
+     * 日時は今との距離で書き分ける：今日 07:12／今年か前後180日以内 10/22(水) 07:12／それより遠い 2025/3/4
+     * 年だけで分けると、元日に前の晩の「最後の記録」や、年末に「次回」の時刻が消える（LESSON-426）
+     */
     fun dateTime(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
         if (epochMs <= 0L) return EMPTY
         val zone = ZoneId.systemDefault()
@@ -329,7 +332,8 @@ object Fmt {
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         return when {
             t.toLocalDate() == today -> t.format(HM)
-            t.year == today.year -> t.format(MDE_HM)
+            t.year == today.year || abs(t.toLocalDate().toEpochDay() - today.toEpochDay()) <= 180L ->
+                t.format(MDE_HM)
             else -> t.format(YMD)
         }
     }
