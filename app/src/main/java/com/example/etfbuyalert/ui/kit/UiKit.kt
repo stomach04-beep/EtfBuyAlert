@@ -338,9 +338,9 @@ object Fmt {
         }
     }
 
-    /** 日付だけ：今年 10/22(水)／それ以前 2025/3/4 */
+    /** 日付だけ：今年か前後180日以内 10/22(水)／それより遠い 2025/3/4（年だけで分けると、年末年始に曜日が消える・LESSON-426） */
     fun date(d: LocalDate, today: LocalDate = LocalDate.now()): String =
-        if (d.year == today.year) d.format(MDE) else d.format(YMD)
+        if (d.year == today.year || abs(d.toEpochDay() - today.toEpochDay()) <= 180L) d.format(MDE) else d.format(YMD)
 
     /** 経過時間（例: たった今 / 12分前 / 3時間前 / 2日前） */
     fun ago(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
